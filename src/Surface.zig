@@ -4744,6 +4744,13 @@ pub fn cursorPosCallback(
     // event.
     self.renderer_state.mouse.point = null;
 
+    // PoC: always publish the raw mouse position for custom shaders.
+    self.renderer_state.hover_px = if (pos.x < 0 or pos.y < 0)
+        null
+    else
+        .{ pos.x, pos.y };
+    try self.queueRender();
+
     // If we have an inspector, we need to always record position information
     if (self.inspector) |insp| {
         insp.mouse.last_xpos = pos.x;

@@ -201,6 +201,21 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         /// This is used when updating custom shader uniforms.
         last_frame_time: ?std.Io.Timestamp = null,
 
+        /// PoC: content hashes and change times of the viewport rows from
+        /// the previous update, so a row that merely scrolled keeps its
+        /// "changed at" time.
+        row_hashes: [shadertoy.max_rows]u64 = @splat(0),
+        row_times: [shadertoy.max_rows]f32 = @splat(0),
+        row_hash_count: usize = 0,
+
+        /// PoC: mouse position in surface pixels (top-left origin), copied
+        /// from the renderer state during the critical section.
+        hover_px: ?[2]f32 = null,
+
+        /// PoC instrumentation (FPS counter).
+        stats_start: ?std.Io.Timestamp = null,
+        stats_frames: u32 = 0,
+
         /// The font structures.
         font_grid: *font.SharedGrid,
         font_shaper: font.Shaper,
@@ -812,6 +827,13 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     .cursor_text = @splat(0),
                     .selection_background_color = @splat(0),
                     .selection_foreground_color = @splat(0),
+                    .cell_size = @splat(0),
+                    .grid_size = @splat(0),
+                    .grid_padding = @splat(0),
+                    .y_is_down = @intFromBool(GraphicsAPI.custom_shader_y_is_down),
+                    .row_count = 0,
+                    .hover_row = -1,
+                    .rows = @splat(@splat(0)),
                 },
                 .bg_image_buffer = undefined,
 
@@ -1552,6 +1574,8 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     ) catch &.{};
                 };
 
+                self.hover_px = state.hover_px;
+
                 break :critical .{
                     .links = links,
                     .mouse = state.mouse,
@@ -1726,6 +1750,22 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 defer self.draw_mutex.unlock(global.io());
                 break :locked try self.drawFrameLocked(sync);
             };
+
+            // PoC instrumentation: frames per second, printed every 2s to
+            // stderr as "[A] fps=..". Always on in this PoC build.
+            {
+                const now: std.Io.Timestamp = .now(global.io(), .awake);
+                const t0 = self.stats_start orelse now;
+                if (self.stats_start == null) self.stats_start = now;
+                self.stats_frames += 1;
+                const el_ns: f32 = @floatFromInt(t0.durationTo(now).nanoseconds);
+                const el = el_ns / std.time.ns_per_s;
+                if (el >= 2) {
+                    std.debug.print("[A] fps={d:.1}\n", .{@as(f32, @floatFromInt(self.stats_frames)) / el});
+                    self.stats_frames = 0;
+                    self.stats_start = now;
+                }
+            }
 
             if (sync_display_link) self.syncDisplayLink(null, null);
         }
@@ -2427,6 +2467,94 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             const cursor_style: renderer.CursorStyle = .fromTerminal(self.terminal_state.cursor.visual_style);
             uniforms.previous_cursor_style = uniforms.current_cursor_style;
             uniforms.current_cursor_style = @as(i32, @backingInt(cursor_style));
+
+            self.updateCustomShaderRowUniforms();
+        }
+
+        /// PoC: fill per-row metadata for custom shaders.
+        ///
+        /// Each viewport row gets its semantic prompt kind, an importance
+        /// guess (keywords), the number of non-blank cells and the time its
+        /// content last changed. The change time is tracked by content hash,
+        /// so scrolling does not reset it.
+        fn updateCustomShaderRowUniforms(self: *Self) void {
+            const uniforms: *shadertoy.Uniforms = &self.custom_shader_uniforms;
+            const row_data = self.terminal_state.row_data.slice();
+            const row_raws = row_data.items(.raw);
+            const row_cells = row_data.items(.cells);
+            const n = @min(row_raws.len, shadertoy.max_rows);
+
+            const now: f32 = if (self.first_frame_time) |t0| t: {
+                const ns: f32 = @floatFromInt(t0.durationTo(
+                    std.Io.Timestamp.now(global.io(), .awake),
+                ).nanoseconds);
+                break :t ns / std.time.ns_per_s;
+            } else 0;
+
+            var new_hashes: [shadertoy.max_rows]u64 = undefined;
+            var new_times: [shadertoy.max_rows]f32 = undefined;
+            var used: [shadertoy.max_rows]bool = @splat(false);
+
+            for (0..n) |y| {
+                const cells = row_cells[y].slice().items(.raw);
+                var hasher = std.hash.Wyhash.init(0);
+                var non_blank: u32 = 0;
+
+                // Lowercase ASCII copy of the row for keyword matching.
+                var text: [512]u8 = undefined;
+                var text_len: usize = 0;
+                for (cells) |cell| {
+                    const cp: u21 = cell.codepoint();
+                    hasher.update(std.mem.asBytes(&cp));
+                    if (cp != 0 and cp != ' ') non_blank += 1;
+                    if (text_len < text.len) {
+                        text[text_len] = if (cp < 128)
+                            std.ascii.toLower(@intCast(cp))
+                        else
+                            '?';
+                        text_len += 1;
+                    }
+                }
+                const h = hasher.final();
+                const line = text[0..text_len];
+
+                const importance: f32 = if (std.mem.indexOf(u8, line, "error") != null or
+                    std.mem.indexOf(u8, line, "fail") != null or
+                    std.mem.indexOf(u8, line, "panic") != null)
+                    2
+                else if (std.mem.indexOf(u8, line, "warn") != null)
+                    1
+                else
+                    0;
+
+                // Find this content among the previous rows; prefer the
+                // same index, then the nearest unused match.
+                var changed_at: f32 = now;
+                if (y < self.row_hash_count and self.row_hashes[y] == h and !used[y]) {
+                    used[y] = true;
+                    changed_at = self.row_times[y];
+                } else for (0..self.row_hash_count) |j| {
+                    if (!used[j] and self.row_hashes[j] == h) {
+                        used[j] = true;
+                        changed_at = self.row_times[j];
+                        break;
+                    }
+                }
+                new_hashes[y] = h;
+                new_times[y] = changed_at;
+
+                uniforms.rows[y] = .{
+                    @floatFromInt(@intFromEnum(row_raws[y].semantic_prompt)),
+                    importance,
+                    changed_at,
+                    @floatFromInt(non_blank),
+                };
+            }
+
+            @memcpy(self.row_hashes[0..n], new_hashes[0..n]);
+            @memcpy(self.row_times[0..n], new_times[0..n]);
+            self.row_hash_count = n;
+            uniforms.row_count = @intCast(n);
         }
 
         /// Update per-frame custom shader uniforms.
@@ -2469,6 +2597,36 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 1,
                 0,
             };
+
+            // PoC: grid geometry and hover row.
+            uniforms.cell_size = .{
+                @floatFromInt(cell.width),
+                @floatFromInt(cell.height),
+            };
+            uniforms.grid_size = .{
+                @intCast(self.cells.size.columns),
+                @intCast(self.cells.size.rows),
+            };
+            uniforms.grid_padding = .{
+                @floatFromInt(padding.top),
+                @floatFromInt(padding.right),
+                @floatFromInt(padding.bottom),
+                @floatFromInt(padding.left),
+            };
+            uniforms.hover_row = -1;
+            if (self.hover_px) |px| {
+                const y = px[1] - @as(f32, @floatFromInt(padding.top));
+                const ch: f32 = @floatFromInt(cell.height);
+                if (y >= 0 and ch > 0) {
+                    const r: i32 = @intFromFloat(@floor(y / ch));
+                    if (r < uniforms.grid_size[1]) uniforms.hover_row = r;
+                }
+                const my = if (GraphicsAPI.custom_shader_y_is_down)
+                    px[1]
+                else
+                    @as(f32, @floatFromInt(screen.height)) - px[1];
+                uniforms.mouse = .{ px[0], my, 0, 0 };
+            }
 
             if (self.cells.getCursorGlyph()) |cursor| {
                 const cursor_width: f32 = @floatFromInt(cursor.glyph_size[0]);

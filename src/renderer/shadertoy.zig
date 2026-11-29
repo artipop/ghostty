@@ -39,7 +39,30 @@ pub const Uniforms = extern struct {
     cursor_text: [4]f32 align(16),
     selection_foreground_color: [4]f32 align(16),
     selection_background_color: [4]f32 align(16),
+
+    // --- per-row effects ---
+    /// Cell size in pixels.
+    cell_size: [2]f32 align(8),
+    /// Grid size: columns, rows.
+    grid_size: [2]i32 align(8),
+    /// Grid padding in pixels: top, right, bottom, left.
+    grid_padding: [4]f32 align(16),
+    /// 1 if fragCoord.y grows downwards (Metal), 0 otherwise (OpenGL).
+    y_is_down: i32 align(4),
+    /// Number of valid entries in `rows`.
+    row_count: i32 align(4),
+    /// Index of the viewport row under the mouse, -1 if none.
+    hover_row: i32 align(4),
+    /// Per-row metadata, one vec4 per viewport row:
+    /// x = semantic prompt kind (0 none, 1 prompt, 2 prompt continuation)
+    /// y = importance (0 normal, 1 warning, 2 error)
+    /// z = iTime at which the row's content last changed (survives scrolling)
+    /// w = number of non-blank cells
+    rows: [max_rows][4]f32 align(16),
 };
+
+/// Max rows carried in the per-row metadata array.
+pub const max_rows = 256;
 
 /// The target to load shaders for.
 pub const Target = enum { glsl, msl };
