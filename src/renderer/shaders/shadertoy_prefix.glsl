@@ -29,14 +29,14 @@ layout(binding = 1, std140) uniform Globals {
     uniform vec3  iSelectionForegroundColor;
     uniform vec3  iSelectionBackgroundColor;
 
-    // PoC: per-row effects
+    // Row effects, see `//!rows` in renderer/row_effects.zig.
     uniform vec2  iCellSize;
     uniform ivec2 iGridSize;
     uniform vec4  iGridPadding;   // top, right, bottom, left
     uniform int   iYIsDown;
-    uniform int   iRowCount;
+    uniform int   iRowCount;      // 0 while effects are suspended
     uniform int   iHoverRow;      // -1 when mouse is not over the grid
-    uniform vec4  iRows[256];     // x kind, y importance, z changed-at, w non-blank cells
+    uniform vec4  iRows[256];     // x prompt kind, y importance, z appeared-at, w non-blank cells
 };
 
 // Viewport row index of a fragment, or -1 outside the grid rows.

@@ -314,6 +314,7 @@ const DerivedConfig = struct {
     clipboard_paste_bracketed_safe: bool,
     clipboard_codepoint_map: configpkg.Config.RepeatableClipboardCodepointMap,
     copy_on_select: configpkg.CopyOnSelect,
+    custom_shaders: bool,
     right_click_action: configpkg.RightClickAction,
     middle_click_action: configpkg.MiddleClickAction,
     confirm_close_surface: configpkg.ConfirmCloseSurface,
@@ -395,6 +396,7 @@ const DerivedConfig = struct {
             .clipboard_paste_bracketed_safe = config.@"clipboard-paste-bracketed-safe",
             .clipboard_codepoint_map = try config.@"clipboard-codepoint-map".clone(alloc),
             .copy_on_select = config.@"copy-on-select",
+            .custom_shaders = config.@"custom-shader".value.items.len > 0,
             .right_click_action = config.@"right-click-action",
             .middle_click_action = config.@"middle-click-action",
             .confirm_close_surface = config.@"confirm-close-surface",
@@ -4678,6 +4680,15 @@ pub fn mousePressureCallback(
 /// will trigger key press events but on some platforms we don't get them.
 /// For example, on macOS, unfocused surfaces don't receive key events but
 /// do receive mouse events so we have to rely on updated mods.
+fn hoverRow(self: *const Surface, pos: apprt.CursorPos) ?u16 {
+    if (pos.x < 0 or pos.y < 0) return null;
+    const y = pos.y - @as(f32, @floatFromInt(self.size.padding.top));
+    if (y < 0) return null;
+    const row = @floor(y / @as(f32, @floatFromInt(self.size.cell.height)));
+    if (row >= @as(f32, @floatFromInt(self.size.grid().rows))) return null;
+    return @intFromFloat(row);
+}
+
 pub fn cursorPosCallback(
     self: *Surface,
     pos: apprt.CursorPos,
@@ -4744,12 +4755,15 @@ pub fn cursorPosCallback(
     // event.
     self.renderer_state.mouse.point = null;
 
-    // PoC: always publish the raw mouse position for custom shaders.
-    self.renderer_state.hover_px = if (pos.x < 0 or pos.y < 0)
-        null
-    else
-        .{ pos.x, pos.y };
-    try self.queueRender();
+    // Row effects need the hovered row. Only a change of row is worth a
+    // render.
+    if (self.config.custom_shaders) {
+        const row = self.hoverRow(pos);
+        if (self.renderer_state.hover_row != row) {
+            self.renderer_state.hover_row = row;
+            try self.queueRender();
+        }
+    }
 
     // If we have an inspector, we need to always record position information
     if (self.inspector) |insp| {

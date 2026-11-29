@@ -63,6 +63,7 @@ test {
     _ = cursor;
     _ = message;
     _ = shadertoy;
+    _ = @import("renderer/row_effects.zig");
     _ = size;
     _ = Thread;
     _ = State;

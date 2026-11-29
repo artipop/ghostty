@@ -7,6 +7,7 @@ const spvcross = @import("spirv_cross");
 const configpkg = @import("../config.zig");
 const compat_file = @import("../lib/compat/file.zig");
 const global = @import("../global.zig");
+const row_effects = @import("row_effects.zig");
 
 const log = std.log.scoped(.shadertoy);
 
@@ -49,14 +50,15 @@ pub const Uniforms = extern struct {
     grid_padding: [4]f32 align(16),
     /// 1 if fragCoord.y grows downwards (Metal), 0 otherwise (OpenGL).
     y_is_down: i32 align(4),
-    /// Number of valid entries in `rows`.
+    /// Number of valid entries in `rows`. Zero while row effects are
+    /// suspended (selection, Alt held).
     row_count: i32 align(4),
     /// Index of the viewport row under the mouse, -1 if none.
     hover_row: i32 align(4),
     /// Per-row metadata, one vec4 per viewport row:
     /// x = semantic prompt kind (0 none, 1 prompt, 2 prompt continuation)
     /// y = importance (0 normal, 1 warning, 2 error)
-    /// z = iTime at which the row's content last changed (survives scrolling)
+    /// z = iTime at which the row appeared (survives scrolling and typing)
     /// w = number of non-blank cells
     rows: [max_rows][4]f32 align(16),
 };
@@ -67,16 +69,45 @@ pub const max_rows = 256;
 /// The target to load shaders for.
 pub const Target = enum { glsl, msl };
 
+/// A loaded chain of shaders.
+pub const Loaded = struct {
+    /// Shader sources in the target language, in chain order.
+    sources: []const [:0]const u8,
+    /// Set only if every shader declares a `//!rows` schedule.
+    schedule: ?row_effects.Schedule,
+};
+
+/// The first error of a failed load, short enough to show to the user.
+pub const Diagnostic = struct {
+    buf: [255]u8 = undefined,
+    len: usize = 0,
+
+    pub fn message(self: *const Diagnostic) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    fn set(self: *Diagnostic, path: []const u8, info: []const u8) void {
+        var writer: std.Io.Writer = .fixed(&self.buf);
+        // Truncation is fine, the full text is in the log.
+        writer.print("{s}: {s}", .{ std.fs.path.basename(path), info }) catch {};
+        self.len = writer.end;
+    }
+};
+
 /// Load a set of shaders from files and convert them to the target
 /// format. The shader order is preserved.
 pub fn loadFromFiles(
     alloc_gpa: Allocator,
     paths: configpkg.RepeatablePath,
     target: Target,
-) ![]const [:0]const u8 {
+    diag: *Diagnostic,
+) !Loaded {
     var list: std.ArrayList([:0]const u8) = .empty;
     defer list.deinit(alloc_gpa);
     errdefer for (list.items) |shader| alloc_gpa.free(shader);
+
+    var schedule: row_effects.Schedule = .{};
+    var all_scheduled = true;
 
     for (paths.value.items) |item| {
         const path, const optional = switch (item) {
@@ -84,18 +115,28 @@ pub fn loadFromFiles(
             .required => |path| .{ path, false },
         };
 
-        const shader = loadFromFile(alloc_gpa, path, target) catch |err| {
+        var file_schedule: ?row_effects.Schedule = null;
+        const shader = loadFromFile(alloc_gpa, path, target, &file_schedule, diag) catch |err| {
             if (err == error.FileNotFound and optional) {
                 continue;
             }
 
+            if (diag.len == 0) diag.set(path, @errorName(err));
             return err;
         };
         log.info("loaded custom shader path={s}", .{path});
         try list.append(alloc_gpa, shader);
+
+        if (file_schedule) |v| {
+            schedule = schedule.merge(v);
+        } else all_scheduled = false;
     }
 
-    return try list.toOwnedSlice(alloc_gpa);
+    const has_schedule = all_scheduled and list.items.len > 0;
+    return .{
+        .sources = try list.toOwnedSlice(alloc_gpa),
+        .schedule = if (has_schedule) schedule else null,
+    };
 }
 
 /// Load a single shader from a file and convert it to the target language
@@ -104,6 +145,8 @@ pub fn loadFromFile(
     alloc_gpa: Allocator,
     path: []const u8,
     target: Target,
+    schedule: *?row_effects.Schedule,
+    diag: *Diagnostic,
 ) ![:0]const u8 {
     var arena = ArenaAllocator.init(alloc_gpa);
     defer arena.deinit();
@@ -121,6 +164,8 @@ pub fn loadFromFile(
             4 * 1024 * 1024, // 4MB
         );
     };
+
+    schedule.* = try row_effects.Schedule.parse(src);
 
     // Convert to full GLSL
     const glsl: [:0]const u8 = glsl: {
@@ -142,6 +187,7 @@ pub fn loadFromFile(
                     errlog.info,
                     errlog.debug,
                 });
+                diag.set(path, errlog.info);
             }
 
             return err;
@@ -172,7 +218,8 @@ pub fn loadFromFile(
 pub fn glslFromShader(writer: *std.Io.Writer, src: []const u8) !void {
     const prefix = @embedFile("shaders/shadertoy_prefix.glsl");
     try writer.writeAll(prefix);
-    try writer.writeAll("\n\n");
+    // Compile errors then report line numbers of the user's file.
+    try writer.writeAll("\n\n#line 1\n");
     try writer.writeAll(src);
 }
 
@@ -383,6 +430,7 @@ test "custom shader selection uniform layout matches compiled GLSL" {
     const src = try testGlslZ(testing.allocator,
         \\void mainImage(out vec4 color, in vec2 pixel) {
         \\    color = vec4(iSelectionForegroundColor + iSelectionBackgroundColor, 1.0);
+        \\    color += iRows[iRowCount + iHoverRow + iYIsDown + iGridSize.x] + iGridPadding + vec4(iCellSize, 0, 0);
         \\}
     );
     defer testing.allocator.free(src);
@@ -426,6 +474,13 @@ test "custom shader selection uniform layout matches compiled GLSL" {
     inline for (.{
         .{ "selection_foreground_color", "iSelectionForegroundColor" },
         .{ "selection_background_color", "iSelectionBackgroundColor" },
+        .{ "cell_size", "iCellSize" },
+        .{ "grid_size", "iGridSize" },
+        .{ "grid_padding", "iGridPadding" },
+        .{ "y_is_down", "iYIsDown" },
+        .{ "row_count", "iRowCount" },
+        .{ "hover_row", "iHoverRow" },
+        .{ "rows", "iRows" },
     }) |field| {
         var found = false;
         for (0..c.spvc_type_get_num_member_types(typ)) |i| {

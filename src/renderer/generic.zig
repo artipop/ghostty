@@ -22,6 +22,7 @@ const Overlay = @import("Overlay.zig");
 const imagepkg = @import("image.zig");
 const ImageState = imagepkg.State;
 const shadertoy = @import("shadertoy.zig");
+const row_effects = @import("row_effects.zig");
 const assert = @import("../quirks.zig").inlineAssert;
 const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
@@ -201,20 +202,22 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         /// This is used when updating custom shader uniforms.
         last_frame_time: ?std.Io.Timestamp = null,
 
-        /// PoC: content hashes and change times of the viewport rows from
-        /// the previous update, so a row that merely scrolled keeps its
-        /// "changed at" time.
-        row_hashes: [shadertoy.max_rows]u64 = @splat(0),
-        row_times: [shadertoy.max_rows]f32 = @splat(0),
-        row_hash_count: usize = 0,
+        /// Row effects for custom shaders. `row_schedule` is set if the
+        /// loaded shaders declare when they need frames, see row_effects.zig.
+        row_tracker: row_effects.Tracker = .{},
+        row_schedule: ?row_effects.Schedule = null,
+        row_screen: ?terminal.ScreenSet.Key = null,
+        row_grid: [2]usize = .{ 0, 0 },
+        row_scrolled: bool = false,
+        hover_row: ?u16 = null,
+        effects_suspended: bool = false,
+        /// iTime of the last frame drawn through the custom shaders.
+        shader_drawn_at: f64 = -std.math.inf(f64),
 
-        /// PoC: mouse position in surface pixels (top-left origin), copied
-        /// from the renderer state during the critical section.
-        hover_px: ?[2]f32 = null,
-
-        /// PoC instrumentation (FPS counter).
-        stats_start: ?std.Io.Timestamp = null,
-        stats_frames: u32 = 0,
+        /// The last custom shaders that compiled, kept so that a broken
+        /// edit doesn't turn the effect off.
+        shader_arena: ?ArenaAllocator = null,
+        shader_sources: []const [:0]const u8 = &.{},
 
         /// The font structures.
         font_grid: *font.SharedGrid,
@@ -891,25 +894,39 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
             self.config.deinit();
             self.api.deinit();
+            if (self.shader_arena) |*arena| arena.deinit();
 
             self.* = undefined;
         }
 
-        fn initShaders(self: *Self) !void {
+        /// Compile the configured custom shaders. On failure the previous
+        /// ones stay and the user is told why.
+        fn loadCustomShaders(self: *Self) void {
             var arena = ArenaAllocator.init(self.alloc);
-            defer arena.deinit();
-            const arena_alloc = arena.allocator();
-
-            // Load our custom shaders
-            const custom_shaders: []const [:0]const u8 = shadertoy.loadFromFiles(
-                arena_alloc,
+            var diag: shadertoy.Diagnostic = .{};
+            const loaded = shadertoy.loadFromFiles(
+                arena.allocator(),
                 self.config.custom_shaders,
                 GraphicsAPI.custom_shader_target,
-            ) catch |err| err: {
+                &diag,
+            ) catch |err| {
+                arena.deinit();
                 log.warn("error loading custom shaders err={}", .{err});
-                break :err &.{};
+                _ = self.surface_mailbox.push(.{
+                    .desktop_notification = .init("Custom shader error", diag.message()),
+                }, .instant);
+                return;
             };
 
+            if (self.shader_arena) |*old| old.deinit();
+            self.shader_arena = arena;
+            self.shader_sources = loaded.sources;
+            self.row_schedule = loaded.schedule;
+        }
+
+        fn initShaders(self: *Self) !void {
+            self.loadCustomShaders();
+            const custom_shaders = self.shader_sources;
             const has_custom_shaders = custom_shaders.len > 0;
 
             var shaders = try self.api.initShaders(
@@ -1154,16 +1171,58 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         /// frame is due. The renderer thread drives its animation
         /// timer off this, re-querying after every wake.
         ///
+        /// Seconds since the first frame, the time base of `iTime`.
+        fn shaderTime(self: *const Self) f64 {
+            const t0 = self.first_frame_time orelse return 0;
+            const now: std.Io.Timestamp = .now(global.io(), .awake);
+            const ns: f64 = @floatFromInt(t0.durationTo(now).nanoseconds);
+            return ns / std.time.ns_per_s;
+        }
+
+        /// When the custom shaders need their next frame, if at all.
+        fn shaderFrame(self: *const Self) ?row_effects.Frame {
+            if (!self.has_custom_shaders) return null;
+            const focused = switch (self.config.custom_shader_animation) {
+                .false => return null,
+                .always => true,
+                .true => self.focused,
+            };
+
+            // Without a schedule a shader animates all the time.
+            const schedule = self.row_schedule orelse
+                return if (focused) .continuous else null;
+            if (self.effects_suspended) return null;
+            return self.row_tracker.nextFrame(schedule, self.shader_drawn_at, focused);
+        }
+
+        /// True if animation needs a frame on every display refresh.
+        fn animationContinuous(self: *const Self) bool {
+            if (self.kitty_animation_next_ms != null) return true;
+            const frame = self.shaderFrame() orelse return false;
+            return frame == .continuous;
+        }
+
+        /// True if a draw should render even though nothing was rebuilt.
+        fn animationDue(self: *const Self) bool {
+            if (self.kitty_animation_next_ms != null) return true;
+            return switch (self.shaderFrame() orelse return false) {
+                .continuous => true,
+                // Timers have millisecond precision.
+                .at => |t| self.shaderTime() >= t - 0.002,
+            };
+        }
+
         /// Must be called on the render thread.
         pub fn animationWake(self: *const Self) ?AnimationWake {
             // Custom shaders animate by redrawing on a fixed cadence,
             // gated by configuration and focus.
             const shader_delay: ?u64 = shader: {
-                if (!self.has_custom_shaders) break :shader null;
-                break :shader switch (self.config.custom_shader_animation) {
-                    .false => null,
-                    .always => draw_interval_ms,
-                    .true => if (self.focused) draw_interval_ms else null,
+                break :shader switch (self.shaderFrame() orelse break :shader null) {
+                    .continuous => draw_interval_ms,
+                    .at => |t| @max(
+                        @as(u64, @intFromFloat(@ceil(@max(t - self.shaderTime(), 0) * 1000))),
+                        draw_interval_ms,
+                    ),
                 };
             };
 
@@ -1328,7 +1387,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 // Only vsync if we have cell or image changes or animation
                 (self.cells_rebuilt or
                     self.images_rebuilt or
-                    self.animationWake() != null);
+                    self.animationContinuous());
 
             display_link.setRunning(should_run);
         }
@@ -1425,6 +1484,8 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 preedit: ?renderer.State.Preedit,
                 scrollbar: terminal.Scrollbar,
                 overlay_features: []const Overlay.Feature,
+                hover_row: ?u16,
+                suspend_effects: bool,
             };
 
             // Update all our data as tightly as possible within the mutex.
@@ -1574,14 +1635,16 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                     ) catch &.{};
                 };
 
-                self.hover_px = state.hover_px;
-
                 break :critical .{
                     .links = links,
                     .mouse = state.mouse,
                     .preedit = preedit,
                     .scrollbar = scrollbar,
                     .overlay_features = overlay_features,
+                    .hover_row = state.hover_row,
+                    // Selected text and Alt show the terminal as it is.
+                    .suspend_effects = state.terminal.screens.active.selection != null or
+                        state.mouse.mods.alt,
                 };
             };
 
@@ -1727,6 +1790,15 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
                 // Update custom shader uniforms that depend on terminal state.
                 self.updateCustomShaderUniformsFromState();
+
+                // These change the picture without changing any cell.
+                if (self.hover_row != critical.hover_row or
+                    self.effects_suspended != critical.suspend_effects)
+                {
+                    self.hover_row = critical.hover_row;
+                    self.effects_suspended = critical.suspend_effects;
+                    if (self.has_custom_shaders) self.cells_rebuilt = true;
+                }
             }
 
             // Start the display link now that the rebuilt frame is ready.
@@ -1750,22 +1822,6 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 defer self.draw_mutex.unlock(global.io());
                 break :locked try self.drawFrameLocked(sync);
             };
-
-            // PoC instrumentation: frames per second, printed every 2s to
-            // stderr as "[A] fps=..". Always on in this PoC build.
-            {
-                const now: std.Io.Timestamp = .now(global.io(), .awake);
-                const t0 = self.stats_start orelse now;
-                if (self.stats_start == null) self.stats_start = now;
-                self.stats_frames += 1;
-                const el_ns: f32 = @floatFromInt(t0.durationTo(now).nanoseconds);
-                const el = el_ns / std.time.ns_per_s;
-                if (el >= 2) {
-                    std.debug.print("[A] fps={d:.1}\n", .{@as(f32, @floatFromInt(self.stats_frames)) / el});
-                    self.stats_frames = 0;
-                    self.stats_start = now;
-                }
-            }
 
             if (sync_display_link) self.syncDisplayLink(null, null);
         }
@@ -1836,7 +1892,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 swap_chain_rebuilt or
                 self.cells_rebuilt or
                 self.images_rebuilt or
-                self.animationWake() != null or
+                self.animationDue() or
                 sync;
 
             if (!needs_redraw) {
@@ -2280,7 +2336,10 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 self.target_config_modified +%= 1;
             }
 
-            if (custom_shaders_changed) {
+            // A config reload also picks up edits of the shader files.
+            if (custom_shaders_changed or
+                self.config.custom_shaders.value.items.len > 0)
+            {
                 self.reinitialize_shaders = true;
             }
         }
@@ -2382,7 +2441,9 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
         /// This should be called in `updateFrame` when terminal state changes.
         fn updateCustomShaderUniformsFromState(self: *Self) void {
             // We only need to do this if we have custom shaders.
-            if (!self.has_custom_shaders) return;
+            // Not `has_custom_shaders`: shaders are compiled at the next draw,
+            // which must already see the colors and rows.
+            if (self.config.custom_shaders.value.items.len == 0) return;
 
             // Only update when terminal state is dirty.
             if (self.terminal_state.dirty == .false) return;
@@ -2471,90 +2532,45 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
             self.updateCustomShaderRowUniforms();
         }
 
-        /// PoC: fill per-row metadata for custom shaders.
-        ///
-        /// Each viewport row gets its semantic prompt kind, an importance
-        /// guess (keywords), the number of non-blank cells and the time its
-        /// content last changed. The change time is tracked by content hash,
-        /// so scrolling does not reset it.
+        /// Fill per-row metadata for custom shaders.
         fn updateCustomShaderRowUniforms(self: *Self) void {
-            const uniforms: *shadertoy.Uniforms = &self.custom_shader_uniforms;
-            const row_data = self.terminal_state.row_data.slice();
-            const row_raws = row_data.items(.raw);
-            const row_cells = row_data.items(.cells);
-            const n = @min(row_raws.len, shadertoy.max_rows);
+            const state = &self.terminal_state;
+            const row_data = state.row_data.slice();
+            const start = state.viewportStart();
+            const n = @min(state.rows, shadertoy.max_rows);
 
-            const now: f32 = if (self.first_frame_time) |t0| t: {
-                const ns: f32 = @floatFromInt(t0.durationTo(
-                    std.Io.Timestamp.now(global.io(), .awake),
-                ).nanoseconds);
-                break :t ns / std.time.ns_per_s;
-            } else 0;
-
-            var new_hashes: [shadertoy.max_rows]u64 = undefined;
-            var new_times: [shadertoy.max_rows]f32 = undefined;
-            var used: [shadertoy.max_rows]bool = @splat(false);
-
-            for (0..n) |y| {
-                const cells = row_cells[y].slice().items(.raw);
-                var hasher = std.hash.Wyhash.init(0);
-                var non_blank: u32 = 0;
-
-                // Lowercase ASCII copy of the row for keyword matching.
-                var text: [512]u8 = undefined;
-                var text_len: usize = 0;
-                for (cells) |cell| {
-                    const cp: u21 = cell.codepoint();
-                    hasher.update(std.mem.asBytes(&cp));
-                    if (cp != 0 and cp != ' ') non_blank += 1;
-                    if (text_len < text.len) {
-                        text[text_len] = if (cp < 128)
-                            std.ascii.toLower(@intCast(cp))
-                        else
-                            '?';
-                        text_len += 1;
-                    }
-                }
-                const h = hasher.final();
-                const line = text[0..text_len];
-
-                const importance: f32 = if (std.mem.indexOf(u8, line, "error") != null or
-                    std.mem.indexOf(u8, line, "fail") != null or
-                    std.mem.indexOf(u8, line, "panic") != null)
-                    2
-                else if (std.mem.indexOf(u8, line, "warn") != null)
-                    1
-                else
-                    0;
-
-                // Find this content among the previous rows; prefer the
-                // same index, then the nearest unused match.
-                var changed_at: f32 = now;
-                if (y < self.row_hash_count and self.row_hashes[y] == h and !used[y]) {
-                    used[y] = true;
-                    changed_at = self.row_times[y];
-                } else for (0..self.row_hash_count) |j| {
-                    if (!used[j] and self.row_hashes[j] == h) {
-                        used[j] = true;
-                        changed_at = self.row_times[j];
-                        break;
-                    }
-                }
-                new_hashes[y] = h;
-                new_times[y] = changed_at;
-
-                uniforms.rows[y] = .{
-                    @floatFromInt(@intFromEnum(row_raws[y].semantic_prompt)),
-                    importance,
-                    changed_at,
-                    @floatFromInt(non_blank),
-                };
+            var input: [shadertoy.max_rows]row_effects.Input = undefined;
+            for (input[0..n], start..) |*row, i| {
+                row.* = row_effects.inputFromRow(
+                    .{
+                        .serial = row_data.items(.serial)[i],
+                        .y = row_data.items(.pin)[i].y,
+                    },
+                    row_data.items(.raw)[i],
+                    row_data.items(.cells)[i].slice().items(.raw),
+                );
             }
 
-            @memcpy(self.row_hashes[0..n], new_hashes[0..n]);
-            @memcpy(self.row_times[0..n], new_times[0..n]);
-            self.row_hash_count = n;
-            uniforms.row_count = @intCast(n);
+            // Rows that show up because of a resize, a screen switch or
+            // scrolling through history are not new.
+            const scrolled = self.scrollbar.offset + self.scrollbar.len < self.scrollbar.total;
+            const grid: [2]usize = .{ state.cols, state.rows };
+            const quiet = scrolled or self.row_scrolled or
+                self.row_screen != state.screen or
+                !std.meta.eql(self.row_grid, grid);
+            self.row_scrolled = scrolled;
+            self.row_screen = state.screen;
+            self.row_grid = grid;
+
+            if (self.first_frame_time == null) {
+                self.first_frame_time = .now(global.io(), .awake);
+            }
+            self.row_tracker.update(
+                input[0..n],
+                self.shaderTime(),
+                quiet,
+                &self.custom_shader_uniforms.rows,
+            );
         }
 
         /// Update per-frame custom shader uniforms.
@@ -2598,7 +2614,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 0,
             };
 
-            // PoC: grid geometry and hover row.
+            // Row effects: grid geometry and what is hovered or suspended.
             uniforms.cell_size = .{
                 @floatFromInt(cell.width),
                 @floatFromInt(cell.height),
@@ -2613,20 +2629,12 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
                 @floatFromInt(padding.bottom),
                 @floatFromInt(padding.left),
             };
-            uniforms.hover_row = -1;
-            if (self.hover_px) |px| {
-                const y = px[1] - @as(f32, @floatFromInt(padding.top));
-                const ch: f32 = @floatFromInt(cell.height);
-                if (y >= 0 and ch > 0) {
-                    const r: i32 = @intFromFloat(@floor(y / ch));
-                    if (r < uniforms.grid_size[1]) uniforms.hover_row = r;
-                }
-                const my = if (GraphicsAPI.custom_shader_y_is_down)
-                    px[1]
-                else
-                    @as(f32, @floatFromInt(screen.height)) - px[1];
-                uniforms.mouse = .{ px[0], my, 0, 0 };
-            }
+            uniforms.hover_row = if (self.hover_row) |row| row else -1;
+            uniforms.row_count = if (self.effects_suspended)
+                0
+            else
+                @intCast(self.row_tracker.len);
+            self.shader_drawn_at = uniforms.time;
 
             if (self.cells.getCursorGlyph()) |cursor| {
                 const cursor_width: f32 = @floatFromInt(cursor.glyph_size[0]);

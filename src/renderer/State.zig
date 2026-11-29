@@ -33,9 +33,9 @@ preedit: ?Preedit = null,
 /// need about the mouse.
 mouse: Mouse = .{},
 
-/// PoC: last mouse position in surface pixels (top-left origin), updated on
-/// every move regardless of links. Null when the mouse left the surface.
-hover_px: ?[2]f32 = null,
+/// The viewport row under the mouse, for row effects in custom shaders.
+/// Only kept up to date while there are custom shaders.
+hover_row: ?u16 = null,
 
 /// The number of threads currently waiting to acquire `mutex` via
 /// `lockDemand`. This is not protected by the mutex; it is read by
