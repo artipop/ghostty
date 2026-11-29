@@ -367,6 +367,9 @@ pub const Action = union(Key) {
     /// Set the application window theme for this session.
     set_window_theme: WindowTheme,
 
+    /// What the program running in the target says it is doing (OSC 7501).
+    program_status: ProgramStatus,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -440,6 +443,7 @@ pub const Action = union(Key) {
         move_tab_to_new_window,
         resize_window,
         set_window_theme,
+        program_status,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
@@ -814,6 +818,35 @@ pub const Pwd = struct {
 };
 
 /// The desktop notification to show.
+pub const ProgramStatus = struct {
+    state: State,
+    kind: Kind,
+
+    /// Empty when the program didn't say.
+    app: [:0]const u8,
+    msg: [:0]const u8,
+
+    pub const State = @import("../termio/program_status.zig").Summary.State;
+    pub const Kind = @import("../termio/program_status.zig").Summary.Kind;
+
+    // Sync with: ghostty_action_program_status_s
+    pub const C = extern struct {
+        state: State,
+        kind: Kind,
+        app: [*:0]const u8,
+        msg: [*:0]const u8,
+    };
+
+    pub fn cval(self: ProgramStatus) C {
+        return .{
+            .state = self.state,
+            .kind = self.kind,
+            .app = self.app.ptr,
+            .msg = self.msg.ptr,
+        };
+    }
+};
+
 pub const DesktopNotification = struct {
     title: [:0]const u8,
     body: [:0]const u8,

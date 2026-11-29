@@ -938,6 +938,32 @@ typedef struct {
   int8_t progress;
 } ghostty_action_progress_report_s;
 
+// apprt.action.ProgramStatus.State
+typedef enum {
+  GHOSTTY_PROGRAM_STATE_NONE,
+  GHOSTTY_PROGRAM_STATE_IDLE,
+  GHOSTTY_PROGRAM_STATE_WORKING,
+  GHOSTTY_PROGRAM_STATE_DONE,
+  GHOSTTY_PROGRAM_STATE_BLOCKED,
+  GHOSTTY_PROGRAM_STATE_ERROR,
+} ghostty_action_program_status_state_e;
+
+// apprt.action.ProgramStatus.Kind
+typedef enum {
+  GHOSTTY_PROGRAM_KIND_NONE,
+  GHOSTTY_PROGRAM_KIND_PERMISSION,
+  GHOSTTY_PROGRAM_KIND_QUESTION,
+  GHOSTTY_PROGRAM_KIND_AUTH,
+} ghostty_action_program_status_kind_e;
+
+// apprt.action.ProgramStatus.C
+typedef struct {
+  ghostty_action_program_status_state_e state;
+  ghostty_action_program_status_kind_e kind;
+  const char* app;
+  const char* msg;
+} ghostty_action_program_status_s;
+
 // apprt.action.CommandFinished.C
 typedef struct {
   // -1 if no exit code was reported, otherwise 0-255
@@ -1041,6 +1067,7 @@ typedef enum {
   GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
   GHOSTTY_ACTION_RESIZE_WINDOW,
   GHOSTTY_ACTION_SET_WINDOW_THEME,
+  GHOSTTY_ACTION_PROGRAM_STATUS,
 } ghostty_action_tag_e;
 
 typedef union {
@@ -1086,6 +1113,7 @@ typedef union {
   ghostty_action_readonly_e readonly;
   ghostty_action_open_config_e open_config;
   ghostty_action_window_theme_e set_window_theme;
+  ghostty_action_program_status_s program_status;
 } ghostty_action_u;
 
 typedef struct {

@@ -32,6 +32,9 @@ extension Ghostty {
         // The progress report (if any)
         @Published var progressReport: Action.ProgressReport?
 
+        // What the running program says it is doing (if it says)
+        @Published var programStatus: ProgramStatus?
+
         // The currently active key tables. Empty if no tables are active.
         @Published var keyTables: [String] = []
 

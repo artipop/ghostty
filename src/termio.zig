@@ -35,5 +35,6 @@ pub const StreamHandler = stream_handler.StreamHandler;
 test {
     @import("std").testing.refAllDecls(@This());
 
+    _ = @import("termio/program_status.zig");
     _ = @import("termio/shell_integration.zig");
 }

@@ -10,6 +10,7 @@ const configpkg = @import("../config.zig");
 const internal_os = @import("../os/main.zig");
 const renderer = @import("../renderer.zig");
 const termio = @import("../termio.zig");
+const program_status = @import("program_status.zig");
 const terminal = @import("../terminal/main.zig");
 const terminfo = @import("../terminfo/main.zig");
 const posix = std.posix;
@@ -93,6 +94,9 @@ pub const StreamHandler = struct {
     /// this to determine if we need to default the window title.
     seen_title: bool = false,
 
+    /// Program status records (OSC 7501).
+    program_status: program_status.Records = .{},
+
     pub const Stream = terminal.Stream(StreamHandler);
 
     /// True if we have tmux control mode built in.
@@ -101,6 +105,7 @@ pub const StreamHandler = struct {
     pub fn deinit(self: *StreamHandler) void {
         self.apc.deinit();
         self.dcs.deinit();
+        self.program_status.deinit(self.alloc);
         self.kittyClipboardWriteAbort();
         self.kitty_clipboard_grants.deinit(self.alloc);
         if (comptime tmux_enabled) tmux: {
@@ -359,6 +364,7 @@ pub const StreamHandler = struct {
             .report_pwd => try self.reportPwd(value.url),
             .show_desktop_notification => try self.showDesktopNotification(value.title, value.body),
             .progress_report => self.progressReport(value),
+            .program_status => try self.programStatus(value),
             .start_hyperlink => try self.startHyperlink(value.uri, value.id),
             .clipboard_contents => try self.clipboardContents(value.kind, value.data),
             .semantic_prompt => try self.semanticPrompt(value),
@@ -388,7 +394,6 @@ pub const StreamHandler = struct {
             .title_pop,
             .kitty_dnd,
             .osc_unknown,
-            .program_status,
             => {},
         }
     }
@@ -950,6 +955,7 @@ pub const StreamHandler = struct {
 
         // Clear the progress bar
         self.progressReport(.{ .state = .remove });
+        self.clearProgramStatus();
     }
 
     /// Record a Kitty clipboard protocol session grant so future
@@ -1499,6 +1505,9 @@ pub const StreamHandler = struct {
                 };
 
                 self.surfaceMessageWriter(.{ .stop_command = code });
+
+                // The program is gone, whether or not it said so.
+                self.clearProgramStatus();
             },
 
             // Handled by Terminal, no special handling by us
@@ -1949,6 +1958,33 @@ pub const StreamHandler = struct {
         // Note: we don't have to do a queueRender here because every
         // processed stream will queue a render once it is done processing
         // the read() syscall.
+    }
+
+    fn programStatus(
+        self: *StreamHandler,
+        cmd: terminal.osc.Command.ProgramStatus,
+    ) !void {
+        switch (cmd) {
+            .report => |report| {
+                try self.program_status.apply(self.alloc, report);
+                self.surfaceMessageWriter(.{ .program_status = self.program_status.summary() });
+            },
+
+            // The reply never carries anything a program reported.
+            .query => |terminator| switch (terminator) {
+                inline else => |t| self.messageWriter(.{
+                    .write_stable = "\x1b]7501;" ++
+                        terminal.osc.program_status.query_reply ++
+                        comptime t.string(),
+                }),
+            },
+        }
+    }
+
+    fn clearProgramStatus(self: *StreamHandler) void {
+        if (self.program_status.list.items.len == 0) return;
+        self.program_status.clear(self.alloc);
+        self.surfaceMessageWriter(.{ .program_status = .{} });
     }
 
     /// Display a GUI progress report.
