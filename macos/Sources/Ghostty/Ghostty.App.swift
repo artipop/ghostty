@@ -547,8 +547,7 @@ extension Ghostty {
             let requireFocus = userInfo["requireFocus"] as? Bool ?? true
             if !requireFocus { return true }
 
-            // While we are in front, an agent that reports its status is told
-            // about by our own notification.
+            // In front, a program that reports its status gets our card instead.
             if surface.programStatus != nil { return false }
 
             return !window.isKeyWindow || !surface.focused
@@ -1612,11 +1611,21 @@ extension Ghostty {
             }
         }
 
-        private static func showDesktopNotification(
+        static func showDesktopNotification(
             _ surfaceView: SurfaceView,
             title: String,
             body: String,
-            requireFocus: Bool = true) {
+            requireFocus: Bool = true,
+            sound: Bool = true) {
+            // Our own banner replaces the one of a program that reports its
+            // status. Ours doesn't require focus.
+            if requireFocus,
+               surfaceView.programStatus != nil,
+               let config = (NSApplication.shared.delegate as? AppDelegate)?.ghostty.config,
+               config.agentNotifications.contains(.banner) {
+                return
+            }
+
             let center = UNUserNotificationCenter.current()
             center.requestAuthorization(options: [.alert, .sound]) { _, error in
                 if let error = error {
@@ -1629,7 +1638,8 @@ extension Ghostty {
                 surfaceView.showUserNotification(
                     title: title,
                     body: body,
-                    requireFocus: requireFocus
+                    requireFocus: requireFocus,
+                    sound: sound
                 )
             }
         }
@@ -2243,6 +2253,7 @@ extension Ghostty {
             let status = Ghostty.ProgramStatus(c: v)
             DispatchQueue.main.async {
                 surfaceView.programStatus = status
+                TabSidebar.setNeedsRefresh()
                 MainActor.assumeIsolated {
                     AgentNotificationCenter.shared.statusDidChange(surfaceView)
                 }

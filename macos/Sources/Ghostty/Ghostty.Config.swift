@@ -135,6 +135,14 @@ extension Ghostty {
             return .init(rawValue: v)
         }
 
+        var agentNotifications: AgentNotificationFeatures {
+            guard let config = self.config else { return .defaultValue }
+            var v: CUnsignedInt = 0
+            let key = "agent-notifications"
+            guard ghostty_config_get(config, &v, key, UInt(key.lengthOfBytes(using: .utf8))) else { return .defaultValue }
+            return .init(rawValue: v)
+        }
+
         var bellAudioPath: ConfigPath? {
             guard let config = self.config else { return nil }
             var v = ghostty_config_path_s()
@@ -801,6 +809,19 @@ extension Ghostty.Config {
                 return nil
             }
         }
+    }
+
+    /// Sync with: Config.AgentNotificationFeatures
+    struct AgentNotificationFeatures: OptionSet {
+        let rawValue: CUnsignedInt
+
+        static let card = AgentNotificationFeatures(rawValue: 1 << 0)
+        static let banner = AgentNotificationFeatures(rawValue: 1 << 1)
+        static let sound = AgentNotificationFeatures(rawValue: 1 << 2)
+        static let bell = AgentNotificationFeatures(rawValue: 1 << 3)
+        static let wait = AgentNotificationFeatures(rawValue: 1 << 4)
+
+        static let defaultValue = AgentNotificationFeatures([.card, .banner, .sound, .bell, .wait])
     }
 
     struct BellFeatures: OptionSet {

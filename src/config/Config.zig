@@ -3901,6 +3901,28 @@ else
 /// notifications using certain escape sequences such as OSC 9 or OSC 777.
 @"desktop-notifications": bool = true,
 
+/// How to tell that a program reporting its status (OSC 7501), such as Claude
+/// Code or Codex, needs the user, finished or failed. Only implemented on macOS.
+///
+/// The value is a comma separated list. A feature is turned off by prefixing
+/// it with `no-`, and `false` turns all of them off.
+///
+///   * `card` - A card in the window in use, about a tab that is not on screen.
+///     Clicking it shows that tab.
+///
+///   * `banner` - A system notification while the app is not in front. It
+///     replaces the program's own desktop notifications.
+///
+///   * `sound` - A sound.
+///
+///   * `bell` - The bell mark in the title and a bouncing Dock icon while the
+///     app is not in front. The title mark follows `bell-features`.
+///
+///   * `wait` - Cards don't disappear while the app is not in front.
+///
+/// All features are on by default.
+@"agent-notifications": AgentNotificationFeatures = .{},
+
 /// If `true` (default), applications running in the terminal can show
 /// graphical progress bars using the ConEmu OSC 9;4 escape sequence.
 /// If `false`, progress bar sequences are silently ignored.
@@ -9391,6 +9413,15 @@ pub const BellFeatures = packed struct {
     attention: bool = true,
     title: bool = true,
     border: bool = false,
+};
+
+/// See agent-notifications
+pub const AgentNotificationFeatures = packed struct {
+    card: bool = true,
+    banner: bool = true,
+    sound: bool = true,
+    bell: bool = true,
+    wait: bool = true,
 };
 
 /// See mouse-shift-capture

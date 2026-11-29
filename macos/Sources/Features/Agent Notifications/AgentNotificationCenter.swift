@@ -1,9 +1,12 @@
 import AppKit
 import Combine
 
-/// Turns status changes of all terminals into notifications and decides which
-/// window shows them. The window is the one the user is in, and a tab that is on
-/// screen there needs no notification.
+/// Turns status changes of all terminals into notifications.
+///
+/// The card is shown in the window the user is in, never about the tab on screen
+/// there. While the app is not in front the user is away from every tab, which
+/// adds a system banner and the bell mark. `agent-notifications` turns each of
+/// these on and off.
 @MainActor
 final class AgentNotificationCenter: ObservableObject {
     static let shared = AgentNotificationCenter()
@@ -23,8 +26,8 @@ final class AgentNotificationCenter: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {
-        // Looking at a tab is reading its news. Both are handled on the next
-        // turn of the main queue, when the windows have settled.
+        // Viewing a tab removes its notifications. Both events are handled on
+        // the next turn of the main queue, when the windows have settled.
         NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
@@ -38,6 +41,11 @@ final class AgentNotificationCenter: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.dropClosed() }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.userReturned() }
+            .store(in: &cancellables)
     }
 
     /// Call after the program status of a surface was set.
@@ -48,7 +56,7 @@ final class AgentNotificationCenter: ObservableObject {
         guard previous != next else { return }
         states[surface] = next
 
-        // Whatever was to be said or is being said is out of date.
+        // A pending or shown notification of this surface is out of date.
         pending.removeValue(forKey: surface)?.cancel()
         queue.remove { $0 == surface }
 
@@ -73,19 +81,55 @@ final class AgentNotificationCenter: ObservableObject {
         queue.remove { $0 == notification.surface }
     }
 
+    private var features: Ghostty.Config.AgentNotificationFeatures {
+        (NSApp.delegate as? AppDelegate)?.ghostty.config.agentNotifications ?? .defaultValue
+    }
+
     private func deliver(_ kind: AgentNotification.Kind, from view: Ghostty.SurfaceView) {
         pending[view.id] = nil
 
-        // Quick terminals have no tab to open, so they are not told about.
+        // Quick terminals have no tab to open, so they get no notification.
         guard let status = view.programStatus,
-              let (controller, _) = find(view.id),
-              controller !== hostController() else { return }
+              let (controller, _) = find(view.id) else { return }
 
+        let features = self.features
+        let onScreen = controller === hostController()
+        let away = !NSApp.isActive
+
+        // As in herdr, a program that waits for the user is heard even when its
+        // tab is on screen.
+        if features.contains(.sound), kind == .needsAttention || away || !onScreen {
+            NSSound(named: kind == .finished ? "Glass" : "Ping")?.play()
+        }
+
+        if onScreen && !away { return }
+
+        let title = kind.title(app: status.app ?? String(localized: "Program"))
         let group = controller.sidebarGroup.name ?? TabSidebarModel.defaultName(of: controller)
+
+        if away {
+            if features.contains(.bell) {
+                view.markBell()
+                NSApp.requestUserAttention(.informationalRequest)
+            }
+
+            if features.contains(.banner) {
+                // The sound is ours, so that it has its own switch.
+                Ghostty.App.showDesktopNotification(
+                    view,
+                    title: title,
+                    body: status.message ?? "",
+                    requireFocus: false,
+                    sound: false)
+            }
+        }
+
+        // The tab on screen needs no card: it is what the user returns to.
+        guard features.contains(.card), !onScreen else { return }
         queue.push(AgentNotification(
             surface: view.id,
             kind: kind,
-            title: "\(status.app ?? "Program") \(kind.text)",
+            title: title,
             context: view.title.isEmpty ? group : "\(group) · \(view.title)",
             message: status.message))
     }
@@ -96,14 +140,23 @@ final class AgentNotificationCenter: ObservableObject {
 
         current = next
         host = next == nil ? nil : hostController().map(ObjectIdentifier.init)
+        startExpiry()
+    }
 
+    private func startExpiry() {
         expiry?.cancel()
-        expiry = next.map { notification in
-            Task { [weak self] in
-                guard (try? await Task.sleep(for: notification.kind.duration)) != nil else { return }
-                self?.queue.advance()
-            }
+        expiry = nil
+
+        // With `wait` a card doesn't run out while there is nobody to see it.
+        guard let current, NSApp.isActive || !features.contains(.wait) else { return }
+        expiry = Task { [weak self] in
+            guard (try? await Task.sleep(for: current.kind.duration)) != nil else { return }
+            self?.queue.advance()
         }
+    }
+
+    private func userReturned() {
+        if expiry == nil { startExpiry() }
     }
 
     private func didView(_ controller: TerminalController) {

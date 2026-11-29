@@ -1,14 +1,14 @@
 import Foundation
 
-/// News from an agent in a terminal the user is not looking at.
+/// A notification about an agent in a tab that is not on screen.
 ///
 /// The rules and timings are those of herdr's in-app toasts.
 struct AgentNotification: Equatable {
     enum Kind: Equatable {
         case needsAttention, finished, failed
 
-        /// What a change of the program status is worth telling, if anything.
-        /// A program that becomes idle was stopped by the user, who knows.
+        /// The notification for a change of the program status, if any. There
+        /// is none for idle: that is a program the user stopped.
         init?(from previous: Ghostty.ProgramStatus.State?, to next: Ghostty.ProgramStatus.State?) {
             guard previous != next else { return nil }
             switch next {
@@ -19,11 +19,20 @@ struct AgentNotification: Equatable {
             }
         }
 
-        var text: String {
+        func title(app: String) -> String {
             switch self {
-            case .needsAttention: "needs attention"
-            case .finished: "finished"
-            case .failed: "failed"
+            case .needsAttention: String(localized: "\(app) needs attention")
+            case .finished: String(localized: "\(app) finished")
+            case .failed: String(localized: "\(app) failed")
+            }
+        }
+
+        /// The state the notification is about, for its colour.
+        var state: Ghostty.ProgramStatus.State {
+            switch self {
+            case .needsAttention: .blocked
+            case .finished: .done
+            case .failed: .error
             }
         }
 
@@ -32,7 +41,7 @@ struct AgentNotification: Equatable {
         }
     }
 
-    /// How long a status has to stay before it is told.
+    /// A status has to last this long to be notified about.
     static let delay: Duration = .seconds(1)
 
     let id = UUID()
@@ -41,11 +50,11 @@ struct AgentNotification: Equatable {
     let title: String
     /// Where the agent is: its group and tab.
     let context: String
-    /// The program's own words. Untrusted: show them, don't act on them.
+    /// The message of the program. Untrusted: show it, don't act on it.
     let message: String?
 }
 
-/// One notification is shown at a time, the rest wait in the order they came.
+/// One notification is shown at a time, the others wait in order of arrival.
 struct AgentNotificationQueue {
     static let maxWaiting = 8
 

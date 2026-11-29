@@ -393,7 +393,7 @@ class BaseTerminalController: NSWindowController,
         alert.messageText = messageText
         alert.informativeText = informativeText
         alert.addButton(withTitle: confirmButtonTitle)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.alertStyle = .warning
         // Store our alert so we only ever show one.
         self.alert = alert
@@ -437,7 +437,7 @@ class BaseTerminalController: NSWindowController,
         alert.accessoryView = textField
 
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Cancel"))
 
         alert.window.initialFirstResponder = textField
 
@@ -901,8 +901,9 @@ class BaseTerminalController: NSWindowController,
 
     private func computeTitle(title: String, bell: Bool, status: Ghostty.ProgramStatus?) -> String {
         var result = title
-        if let mark = status?.titleMark {
-            result = "\(mark) \(result)"
+        // The tab sidebar draws the status itself.
+        if let dot = status?.state.titleDot, !TabSidebar.isVisible(in: window) {
+            result = "\(dot) \(result)"
         }
 
         if bell && ghostty.config.bellFeatures.contains(.title) {

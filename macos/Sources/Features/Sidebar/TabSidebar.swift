@@ -170,14 +170,14 @@ enum TabSidebar {
 
     static func rename(_ group: SidebarGroup, current: String, in window: NSWindow) {
         let alert = NSAlert()
-        alert.messageText = "Rename Group"
-        alert.informativeText = "Leave blank to name the group after its working directory."
+        alert.messageText = String(localized: "Rename Group")
+        alert.informativeText = String(localized: "Leave blank to name the group after its working directory.")
 
         let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
         textField.stringValue = group.name ?? current
         alert.accessoryView = textField
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.window.initialFirstResponder = textField
 
         alert.beginSheetModal(for: window) { response in
@@ -213,7 +213,7 @@ enum TabSidebar {
             let undoManager = closing.first?.undoManager
             undoManager?.beginUndoGrouping()
             closing.reversed().forEach { $0.closeTabImmediately(registerRedo: false) }
-            undoManager?.setActionName("Close Group")
+            undoManager?.setActionName(String(localized: "Close Group"))
             undoManager?.endUndoGrouping()
         }
 
@@ -223,8 +223,9 @@ enum TabSidebar {
         }
 
         controller.confirmClose(
-            messageText: "Close Group?",
-            informativeText: "At least one tab in this group still has a running process. Closing the group kills it.",
+            messageText: String(localized: "Close Group?"),
+            informativeText: String(localized: "At least one tab in this group still has a running process. Closing the group kills it."),
+            confirmButtonTitle: String(localized: "Close"),
             completion: closeAll)
     }
 
@@ -234,11 +235,11 @@ enum TabSidebar {
     /// "Change Tab Title".
     static func installMenuItems(newTab: NSMenuItem?, changeTabTitle: NSMenuItem?) {
         insert(
-            NSMenuItem(title: "New Group", action: #selector(TerminalController.newSidebarGroup(_:)), keyEquivalent: "n"),
+            NSMenuItem(title: String(localized: "New Group"), action: #selector(TerminalController.newSidebarGroup(_:)), keyEquivalent: "n"),
             after: newTab,
             symbol: "folder.badge.plus")
         insert(
-            NSMenuItem(title: "Toggle Tab Sidebar", action: #selector(TerminalController.toggleTabSidebar(_:)), keyEquivalent: "s"),
+            NSMenuItem(title: String(localized: "Toggle Tab Sidebar"), action: #selector(TerminalController.toggleTabSidebar(_:)), keyEquivalent: "s"),
             after: changeTabTitle,
             symbol: "sidebar.left")
     }

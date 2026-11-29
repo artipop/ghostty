@@ -14,6 +14,8 @@ final class TabSidebarModel: ObservableObject {
         let color: NSColor?
         let isZoomed: Bool
         let isSelected: Bool
+        /// The most urgent status among the splits of the tab.
+        let status: Ghostty.ProgramStatus.State?
 
         static func == (lhs: Tab, rhs: Tab) -> Bool {
             lhs.id == rhs.id &&
@@ -21,7 +23,8 @@ final class TabSidebarModel: ObservableObject {
             lhs.shortcut == rhs.shortcut &&
             lhs.color == rhs.color &&
             lhs.isZoomed == rhs.isZoomed &&
-            lhs.isSelected == rhs.isSelected
+            lhs.isSelected == rhs.isSelected &&
+            lhs.status == rhs.status
         }
 
         init(_ controller: TerminalController, isSelected: Bool) {
@@ -33,6 +36,9 @@ final class TabSidebarModel: ObservableObject {
             self.color = window?.tabColor.displayColor
             self.isZoomed = controller.surfaceTree.isZoomed
             self.isSelected = isSelected
+            self.status = controller.surfaceTree
+                .compactMap(\.programStatus?.state)
+                .max { $0.urgency < $1.urgency }
         }
     }
 
@@ -100,7 +106,7 @@ final class TabSidebarModel: ObservableObject {
 
     static func defaultName(of controller: TerminalController) -> String {
         let surface = controller.focusedSurface ?? controller.surfaceTree.root?.leftmostLeaf()
-        guard let pwd = surface?.pwd, !pwd.isEmpty else { return "Group" }
+        guard let pwd = surface?.pwd, !pwd.isEmpty else { return String(localized: "Group") }
         if pwd == NSHomeDirectory() { return "~" }
         return URL(fileURLWithPath: pwd).lastPathComponent
     }
@@ -263,6 +269,14 @@ private struct TabSidebarRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            if let status = tab.status, let color = status.color {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                    .help(status.label ?? "")
+                    .accessibilityLabel(status.label ?? "")
+            }
+
             if let color = tab.color {
                 Circle()
                     .fill(Color(color))

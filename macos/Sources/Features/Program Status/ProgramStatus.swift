@@ -1,4 +1,5 @@
 import GhosttyKit
+import SwiftUI
 
 extension Ghostty {
     /// What the program running in a surface says it is doing (OSC 7501).
@@ -41,15 +42,51 @@ extension Ghostty {
             message = String(cString: c.msg).nonEmpty
         }
 
-        /// The mark shown before the tab title. An idle program has none.
-        var titleMark: String? {
-            switch state {
-            case .idle: nil
-            case .working: "⋯"
-            case .done: "✓"
-            case .blocked: "✋"
-            case .error: "✗"
-            }
+    }
+}
+
+/// The status indicator is a coloured dot. An idle program has none.
+extension Ghostty.ProgramStatus.State {
+    /// The higher, the more it needs the user. Same order as the records of one
+    /// terminal in `program_status.zig`.
+    var urgency: Int {
+        switch self {
+        case .idle: 0
+        case .done: 1
+        case .working: 2
+        case .error: 3
+        case .blocked: 4
+        }
+    }
+
+    var color: Color? {
+        switch self {
+        case .idle: nil
+        case .working: .yellow
+        case .done: .blue
+        case .blocked: .red
+        case .error: .purple
+        }
+    }
+
+    /// The dot as a character, for titles, where nothing can be drawn.
+    var titleDot: String? {
+        switch self {
+        case .idle: nil
+        case .working: "🟡"
+        case .done: "🔵"
+        case .blocked: "🔴"
+        case .error: "🟣"
+        }
+    }
+
+    var label: String? {
+        switch self {
+        case .idle: nil
+        case .working: String(localized: "Working")
+        case .done: String(localized: "Done")
+        case .blocked: String(localized: "Waiting for you")
+        case .error: String(localized: "Failed")
         }
     }
 }

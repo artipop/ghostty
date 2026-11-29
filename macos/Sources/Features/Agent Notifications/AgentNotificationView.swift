@@ -29,7 +29,7 @@ private struct AgentNotificationCard: View {
             Button(action: open) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle()
-                        .fill(notification.kind == .finished ? Color.blue : Color.red)
+                        .fill(notification.kind.state.color ?? .clear)
                         .frame(width: 8, height: 8)
 
                     VStack(alignment: .leading, spacing: 2) {
