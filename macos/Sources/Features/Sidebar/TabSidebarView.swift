@@ -98,7 +98,7 @@ final class TabSidebarModel: ObservableObject {
         if self.groups != groups { self.groups = groups }
     }
 
-    private static func defaultName(of controller: TerminalController) -> String {
+    static func defaultName(of controller: TerminalController) -> String {
         let surface = controller.focusedSurface ?? controller.surfaceTree.root?.leftmostLeaf()
         guard let pwd = surface?.pwd, !pwd.isEmpty else { return "Group" }
         if pwd == NSHomeDirectory() { return "~" }

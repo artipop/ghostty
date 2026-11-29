@@ -1138,6 +1138,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let container = TerminalViewContainer {
             TabSidebarContainer(ghostty: ghostty, controller: self) {
                 TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+                    .overlay(alignment: .bottomTrailing) {
+                        AgentNotificationOverlay(controller: self)
+                    }
             }
         }
 

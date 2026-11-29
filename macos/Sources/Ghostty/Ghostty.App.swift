@@ -547,6 +547,10 @@ extension Ghostty {
             let requireFocus = userInfo["requireFocus"] as? Bool ?? true
             if !requireFocus { return true }
 
+            // While we are in front, an agent that reports its status is told
+            // about by our own notification.
+            if surface.programStatus != nil { return false }
+
             return !window.isKeyWindow || !surface.focused
         }
 
@@ -2239,6 +2243,9 @@ extension Ghostty {
             let status = Ghostty.ProgramStatus(c: v)
             DispatchQueue.main.async {
                 surfaceView.programStatus = status
+                MainActor.assumeIsolated {
+                    AgentNotificationCenter.shared.statusDidChange(surfaceView)
+                }
             }
         }
 
