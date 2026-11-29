@@ -1,0 +1,343 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// What one window's sidebar shows. Each tab is a window with its own sidebar,
+/// and each sidebar highlights its own tab.
+final class TabSidebarModel: ObservableObject {
+    struct Tab: Identifiable, Equatable {
+        let id: ObjectIdentifier
+        /// Weak so that a sidebar that is not on screen keeps no closed tab alive.
+        private(set) weak var controller: TerminalController?
+        let title: String
+        let shortcut: String
+        let color: NSColor?
+        let isZoomed: Bool
+        let isSelected: Bool
+
+        static func == (lhs: Tab, rhs: Tab) -> Bool {
+            lhs.id == rhs.id &&
+            lhs.title == rhs.title &&
+            lhs.shortcut == rhs.shortcut &&
+            lhs.color == rhs.color &&
+            lhs.isZoomed == rhs.isZoomed &&
+            lhs.isSelected == rhs.isSelected
+        }
+
+        init(_ controller: TerminalController, isSelected: Bool) {
+            let window = controller.window as? TerminalWindow
+            self.id = ObjectIdentifier(controller)
+            self.controller = controller
+            self.title = controller.window?.title ?? ""
+            self.shortcut = window?.keyEquivalent ?? ""
+            self.color = window?.tabColor.displayColor
+            self.isZoomed = controller.surfaceTree.isZoomed
+            self.isSelected = isSelected
+        }
+    }
+
+    struct Group: Identifiable, Equatable {
+        let id: UUID
+        let group: SidebarGroup
+        let name: String
+        let tabs: [Tab]
+
+        static func == (lhs: Group, rhs: Group) -> Bool {
+            lhs.id == rhs.id && lhs.name == rhs.name && lhs.tabs == rhs.tabs
+        }
+    }
+
+    @Published private(set) var groups: [Group] = []
+    @Published private(set) var isVisible: Bool
+    @Published var width: CGFloat
+
+    private(set) weak var controller: TerminalController?
+    private var cancellables: Set<AnyCancellable> = []
+
+    init(_ controller: TerminalController) {
+        self.controller = controller
+        self.isVisible = TabSidebar.isVisible(in: controller.window)
+        self.width = TabSidebar.width
+
+        NotificationCenter.default.publisher(for: TabSidebar.needsRefresh)
+            .sink { [weak self] _ in self?.reloadIfSelected() }
+            .store(in: &cancellables)
+
+        // Without waiting, so a tab never appears with what it showed last time.
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: controller.window)
+            .sink { [weak self] _ in self?.reload() }
+            .store(in: &cancellables)
+
+        TabSidebar.setNeedsRefresh()
+    }
+
+    private func reloadIfSelected() {
+        guard let window = controller?.window else { return }
+        guard window.tabGroup?.selectedWindow ?? window === window else { return }
+        reload()
+    }
+
+    private func reload() {
+        guard let controller, let window = controller.window else { return }
+
+        let visible = TabSidebar.isVisible(in: window)
+        if isVisible != visible { isVisible = visible }
+        if width != TabSidebar.width { width = TabSidebar.width }
+
+        // Closing tabs have an empty surface tree.
+        let tabs = TabSidebar.controllers(in: window).filter { !$0.surfaceTree.isEmpty }
+        let groups = SidebarLayout.sections(tabs, by: { $0.sidebarGroup.id }).map { section in
+            let group = section.items[0].sidebarGroup
+            return Group(
+                id: section.key,
+                group: group,
+                name: group.name ?? Self.defaultName(of: section.items[0]),
+                tabs: section.items.map { Tab($0, isSelected: $0 === controller) })
+        }
+
+        if self.groups != groups { self.groups = groups }
+    }
+
+    private static func defaultName(of controller: TerminalController) -> String {
+        let surface = controller.focusedSurface ?? controller.surfaceTree.root?.leftmostLeaf()
+        guard let pwd = surface?.pwd, !pwd.isEmpty else { return "Group" }
+        if pwd == NSHomeDirectory() { return "~" }
+        return URL(fileURLWithPath: pwd).lastPathComponent
+    }
+}
+
+/// Puts the sidebar to the left of the terminal.
+struct TabSidebarContainer<Content: View>: View {
+    @ObservedObject var ghostty: Ghostty.App
+    @StateObject private var model: TabSidebarModel
+    private let content: Content
+
+    init(ghostty: Ghostty.App, controller: TerminalController, @ViewBuilder content: () -> Content) {
+        self.ghostty = ghostty
+        self._model = StateObject(wrappedValue: TabSidebarModel(controller))
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if model.isVisible {
+                TabSidebarView(model: model)
+                    // The terminal alone decides the ideal height of the window.
+                    .frame(width: model.width)
+                    .frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity)
+                    .background(ghostty.config.backgroundColor.opacity(ghostty.config.backgroundOpacity))
+
+                TabSidebarDivider(model: model)
+            }
+
+            content
+        }
+    }
+}
+
+private struct TabSidebarDivider: View {
+    @ObservedObject var model: TabSidebarModel
+    @State private var startWidth: CGFloat?
+
+    var body: some View {
+        Color(NSColor.separatorColor)
+            .frame(width: 1)
+            .overlay(
+                Color.clear
+                    .frame(width: 7)
+                    .contentShape(Rectangle())
+                    .backport.pointerStyle(.resizeLeftRight)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                let start = startWidth ?? model.width
+                                startWidth = start
+                                TabSidebar.width = start + value.translation.width
+                                model.width = TabSidebar.width
+                            }
+                            .onEnded { _ in startWidth = nil }
+                    )
+            )
+            .zIndex(1)
+    }
+}
+
+private struct TabSidebarView: View {
+    @ObservedObject var model: TabSidebarModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(model.groups) { group in
+                            TabSidebarGroupView(model: model, group: group)
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: model.groups) { groups in
+                    let selected = groups.flatMap(\.tabs).first(where: \.isSelected)
+                    if let selected { proxy.scrollTo(selected.id) }
+                }
+            }
+
+            Divider()
+
+            Button {
+                if let controller = model.controller { TabSidebar.newGroup(from: controller) }
+            } label: {
+                Label("New Group", systemImage: "plus")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .help("New Group (⌃⌘N)")
+        }
+        .background(Color.primary.opacity(0.04))
+    }
+}
+
+private struct TabSidebarGroupView: View {
+    let model: TabSidebarModel
+    let group: TabSidebarModel.Group
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(group.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+
+                Button(action: newTab) {
+                    Image(systemName: "plus")
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.secondary)
+                .opacity(isHovered ? 1 : 0)
+                .help("New Tab in Group")
+            }
+            .padding(.leading, 6)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .onTapGesture(count: 2, perform: rename)
+            .contextMenu {
+                Button("New Tab", action: newTab)
+                Button("Rename Group…", action: rename)
+                Divider()
+                Button("Close Group") {
+                    if let controller = model.controller { TabSidebar.close(group.group, from: controller) }
+                }
+            }
+
+            ForEach(group.tabs) { tab in
+                TabSidebarRow(tab: tab, otherGroups: model.groups.filter { $0.id != group.id })
+                    .id(tab.id)
+            }
+        }
+    }
+
+    private func newTab() {
+        if let controller = model.controller { TabSidebar.newTab(in: group.group, from: controller) }
+    }
+
+    private func rename() {
+        guard let window = model.controller?.window else { return }
+        TabSidebar.rename(group.group, current: group.name, in: window)
+    }
+}
+
+private struct TabSidebarRow: View {
+    let tab: TabSidebarModel.Tab
+    let otherGroups: [TabSidebarModel.Group]
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let color = tab.color {
+                Circle()
+                    .fill(Color(color))
+                    .frame(width: 6, height: 6)
+            }
+
+            Text(tab.title)
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 0)
+
+            if tab.isZoomed {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 9))
+                    .foregroundColor(.accentColor)
+                    .help("A split is zoomed")
+            }
+
+            // The close button takes the place of the shortcut under the pointer.
+            ZStack(alignment: .trailing) {
+                Text(tab.shortcut)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .opacity(isHovered ? 0 : 1)
+
+                Button {
+                    if let controller = tab.controller { TabSidebar.close(controller) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(isHovered ? 1 : 0)
+                .help("Close Tab")
+            }
+            .frame(minWidth: 16, alignment: .trailing)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color.primary.opacity(tab.isSelected ? 0.14 : (isHovered ? 0.07 : 0)))
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            if let controller = tab.controller { TabSidebar.select(controller) }
+        }
+        .contextMenu {
+            Button("Rename Tab…") {
+                if let controller = tab.controller { TabSidebar.renameTab(controller) }
+            }
+            Menu("Move to Group") {
+                ForEach(otherGroups) { other in
+                    Button(other.name) {
+                        if let controller = tab.controller { TabSidebar.move(controller, to: other.group) }
+                    }
+                }
+                if !otherGroups.isEmpty { Divider() }
+                Button("New Group") {
+                    if let controller = tab.controller { TabSidebar.move(controller, to: SidebarGroup()) }
+                }
+            }
+            Divider()
+            Button("Close Tab") {
+                if let controller = tab.controller { TabSidebar.close(controller) }
+            }
+        }
+        .help(tab.title)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(tab.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}

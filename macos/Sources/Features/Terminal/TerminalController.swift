@@ -55,6 +55,14 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// For example, terminals executing custom scripts are not restorable.
     private var restorable: Bool = true
 
+    /// The tab sidebar group this tab belongs to.
+    var sidebarGroup = SidebarGroup() {
+        didSet {
+            invalidateRestorableState()
+            TabSidebar.setNeedsRefresh()
+        }
+    }
+
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private(set) var derivedConfig: DerivedConfig
 
@@ -369,7 +377,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             if let window = c.window {
                 // If we have a tree size, resize the window's content to match
                 if let treeSize, treeSize.width > 0, treeSize.height > 0 {
-                    window.setContentSize(treeSize)
+                    window.setContentSize(NSSize(width: treeSize.width + c.sidebarWidth, height: treeSize.height))
                     window.constrainToScreen()
                 }
 
@@ -419,7 +427,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     static func newTab(
         _ ghostty: Ghostty.App,
         from parent: NSWindow? = nil,
-        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil
+        withBaseConfig baseConfig: Ghostty.SurfaceConfiguration? = nil,
+        group: SidebarGroup? = nil
     ) -> TerminalController? {
         // Making sure that we're dealing with a TerminalController. If not,
         // then we just create a new window.
@@ -444,6 +453,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         // Create a new window and add it to the parent
         let controller = TerminalController.init(ghostty, withBaseConfig: baseConfig)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
+        controller.sidebarGroup = group ?? parentController.sidebarGroup
         guard let window = controller.window else { return controller }
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors
@@ -466,11 +476,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if window.tabbingMode != .disallowed {
             let tabCreated: Bool
             // Add the window to the tab group and show it.
-            switch ghostty.config.windowNewTabPosition {
+            // A tab sidebar group must stay contiguous: a new group goes after
+            // all tabs, and "end" means the end of the group.
+            let isNewGroup = TabSidebar.lastWindow(of: controller.sidebarGroup, in: parent) == nil
+            switch isNewGroup ? "end" : ghostty.config.windowNewTabPosition {
             case "end":
                 // If we already have a tab group and we want the new tab to open at the end,
                 // then we use the last window in the tab group as the parent.
-                if let last = parent.tabGroup?.windows.last {
+                let groupEnd = TabSidebar.lastWindow(of: controller.sidebarGroup, in: parent)
+                if let last = groupEnd ?? parent.tabGroup?.windows.last {
                     tabCreated = last.addTabbedWindowSafely(window, ordered: .above)
                 } else {
                     fallthrough
@@ -525,6 +539,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Setup our undo
         if let undoManager = parentController.undoManager {
+            let sidebarGroup = controller.sidebarGroup
             undoManager.setActionName("New Tab")
             undoManager.registerUndo(
                 withTarget: controller,
@@ -543,7 +558,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                     _ = TerminalController.newTab(
                         ghostty,
                         from: parent,
-                        withBaseConfig: baseConfig)
+                        withBaseConfig: baseConfig,
+                        group: sidebarGroup)
                 }
             }
         }
@@ -593,6 +609,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// changes, when a window is closed, and when tabs are reordered
     /// with the mouse.
     func relabelTabs() {
+        TabSidebar.setNeedsRefresh()
+
         // We only listen for frame changes if we have more than 1 window,
         // otherwise the accessory view doesn't matter.
         tabListenForFrame = window?.tabbedWindows?.count ?? 0 > 1
@@ -751,6 +769,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
         }
 
+        TabSidebar.selectSibling(of: self)
         window.close()
     }
 
@@ -1027,10 +1046,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let tabIndex: Int?
         weak var tabGroup: NSWindowTabGroup?
         let tabColor: TerminalTabColor
+        let sidebarGroup: SidebarGroup
     }
 
     convenience init(_ ghostty: Ghostty.App, with undoState: UndoState) {
         self.init(ghostty, withSurfaceTree: undoState.surfaceTree)
+        sidebarGroup = undoState.sidebarGroup
 
         // Show the window and restore its frame
         showWindow(nil)
@@ -1082,7 +1103,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             focusedSurface: focusedSurface?.id,
             tabIndex: window.tabGroup?.windows.firstIndex(of: window),
             tabGroup: window.tabGroup,
-            tabColor: (window as? TerminalWindow)?.tabColor ?? .none)
+            tabColor: (window as? TerminalWindow)?.tabColor ?? .none,
+            sidebarGroup: sidebarGroup)
     }
 
     // MARK: - NSWindowController
@@ -1114,14 +1136,18 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Initialize our content view to the SwiftUI root
         let container = TerminalViewContainer {
-            TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            TabSidebarContainer(ghostty: ghostty, controller: self) {
+                TerminalView(ghostty: ghostty, viewModel: self, delegate: self)
+            }
         }
 
         // Set the initial content size on the container so that
         // intrinsicContentSize returns the correct value immediately,
         // without waiting for @FocusedValue to propagate through the
         // SwiftUI focus chain.
-        container.initialContentSize = focusedSurface?.initialSize
+        container.initialContentSize = focusedSurface?.initialSize.map {
+            NSSize(width: $0.width + sidebarWidth, height: $0.height)
+        }
 
         window.contentView = container
 
@@ -1508,6 +1534,21 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         ghostty.toggleTerminalInspector(surface: surface)
     }
 
+    // MARK: Tab Sidebar
+
+    /// The width the sidebar adds to the window content.
+    private var sidebarWidth: CGFloat {
+        TabSidebar.isVisible(in: window) ? TabSidebar.width + 1 : 0
+    }
+
+    @IBAction func newSidebarGroup(_ sender: Any?) {
+        TabSidebar.newGroup(from: self)
+    }
+
+    @IBAction func toggleTabSidebar(_ sender: Any?) {
+        TabSidebar.toggle()
+    }
+
     // MARK: - TerminalViewDelegate
 
     override func focusedSurfaceDidChange(to: Ghostty.SurfaceView?) {
@@ -1570,11 +1611,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             finalIndex = selectedIndex + min(remaining, action.amount)
         }
 
+        // A move never leaves the tab sidebar group.
+        let groups = tabbedWindows.map { ($0.windowController as? TerminalController)?.sidebarGroup.id }
+        let groupIndex = SidebarLayout.clampMove(from: selectedIndex, to: finalIndex, keys: groups)
+
         // If our index is the same we do nothing
-        guard finalIndex != selectedIndex else { return }
+        guard groupIndex != selectedIndex else { return }
+        defer { TabSidebar.setNeedsRefresh() }
 
         // Get our target window
-        let targetWindow = tabbedWindows[finalIndex]
+        let targetWindow = tabbedWindows[groupIndex]
 
         // Moving tabs on macOS 26 RC causes very nasty visual glitches in the titlebar tabs.
         // I believe this is due to messed up constraints for our hacky tab bar. I'd like to
@@ -1587,12 +1633,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                 // instead of moving our tab: removing the selected tab makes
                 // AppKit briefly show a neighbor.
                 if action.amount < 0 {
-                    for passed in tabbedWindows[finalIndex..<selectedIndex].reversed() {
+                    for passed in tabbedWindows[groupIndex..<selectedIndex].reversed() {
                         tabGroup.removeWindow(passed)
                         selectedWindow.addTabbedWindowSafely(passed, ordered: .above)
                     }
                 } else {
-                    for passed in tabbedWindows[(selectedIndex + 1)...finalIndex] {
+                    for passed in tabbedWindows[(selectedIndex + 1)...groupIndex] {
                         tabGroup.removeWindow(passed)
                         selectedWindow.addTabbedWindowSafely(passed, ordered: .below)
                     }
@@ -1748,6 +1794,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 extension TerminalController {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(newSidebarGroup), #selector(toggleTabSidebar):
+            return TabSidebar.isAvailable(in: window)
+
         case #selector(closeTabsOnTheRight):
             guard let window, let tabGroup = window.tabGroup else { return false }
             guard let currentIndex = tabGroup.windows.firstIndex(of: window) else { return false }

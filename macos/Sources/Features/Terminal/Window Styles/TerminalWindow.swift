@@ -66,6 +66,7 @@ class TerminalWindow: NSWindow {
             guard tabColor != oldValue else { return }
             tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
             invalidateRestorableState()
+            TabSidebar.setNeedsRefresh()
         }
     }
 
@@ -214,6 +215,7 @@ class TerminalWindow: NSWindow {
 
         // Its possible we miss the accessory titlebar call so we check again
         // whenever the window becomes main. Both of these are idempotent.
+        TabSidebar.updateTabBar(of: self)
         if tabBarView != nil {
             tabBarDidAppear()
         } else {
@@ -229,7 +231,9 @@ class TerminalWindow: NSWindow {
 
     @discardableResult
     func beginInlineTabTitleEdit(for targetWindow: NSWindow) -> Bool {
-        tabTitleEditor.beginEditing(for: targetWindow)
+        // The tab bar is hidden behind the sidebar, so there is nothing to edit in.
+        guard !TabSidebar.isVisible(in: self) else { return false }
+        return tabTitleEditor.beginEditing(for: targetWindow)
     }
 
     @objc private func renameTabFromContextMenu(_ sender: NSMenuItem) {
@@ -260,6 +264,7 @@ class TerminalWindow: NSWindow {
         // it. This has been verified to work on macOS 12 to 26
         if isTabBar(childViewController) {
             childViewController.identifier = Self.tabBarIdentifier
+            childViewController.isHidden = TabSidebar.isVisible(in: self)
             tabBarDidAppear()
         }
     }
@@ -326,6 +331,8 @@ class TerminalWindow: NSWindow {
 
     var keyEquivalent: String? {
         didSet {
+            TabSidebar.setNeedsRefresh()
+
             // When our key equivalent is set, we must update the tab label.
             guard let keyEquivalent else {
                 keyEquivalentLabel.attributedStringValue = NSAttributedString()
@@ -357,6 +364,7 @@ class TerminalWindow: NSWindow {
             // Show/hide our reset zoom button depending on if we're zoomed.
             // We want to show it if we are zoomed.
             resetZoomTabButton.isHidden = !surfaceIsZoomed
+            TabSidebar.setNeedsRefresh()
 
             DispatchQueue.main.async {
                 self.viewModel.isSurfaceZoomed = self.surfaceIsZoomed
@@ -392,6 +400,7 @@ class TerminalWindow: NSWindow {
             // tab title if we're using custom fonts.
             tab.attributedTitle = attributedTitle
             guard title != oldValue else { return }
+            TabSidebar.setNeedsRefresh()
 
             syncWindowTitleAppearance()
         }

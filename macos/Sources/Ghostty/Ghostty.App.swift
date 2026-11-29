@@ -1952,6 +1952,8 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
                 guard let pwd = String(cString: v.pwd, encoding: .utf8) else { return }
                 surfaceView.pwd = pwd
+                // An unnamed tab sidebar group is named after it.
+                TabSidebar.setNeedsRefresh()
 
             default:
                 assertionFailure()

@@ -243,6 +243,9 @@ class AppDelegate: NSObject,
             toggleSecureInput(self)
         }
 
+        // Before the config loads, which sets the menu images and shortcuts.
+        TabSidebar.installMenuItems(newTab: menuNewTab, changeTabTitle: menuChangeTabTitle)
+
         // Initial config loading
         ghosttyConfigDidChange(config: ghostty.config)
 
