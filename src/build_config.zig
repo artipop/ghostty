@@ -55,7 +55,11 @@ pub const i18n: bool = config.i18n;
 /// There are many places that don't use this variable so simply swapping
 /// this variable is NOT ENOUGH to change the bundle ID. I just wanted to
 /// avoid it in Zig coe as much as possible.
-pub const bundle_id = "com.mitchellh.ghostty";
+pub const bundle_id = "org.deffun.oy";
+
+/// Directory under the XDG config home for the config file and themes. The
+/// fork has its own, like its own bundle ID, to run next to official Ghostty.
+pub const config_dir_name = "oy";
 
 /// True if we should have "slow" runtime safety checks. The initial motivation
 /// for this was terminal page/pagelist integrity checks. These were VERY

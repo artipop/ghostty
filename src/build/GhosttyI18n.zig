@@ -37,7 +37,7 @@ pub fn init(b: *std.Build, cfg: *const Config) !GhosttyI18n {
             msgfmt.captureStdOut(.{}),
             std.fmt.comptimePrint(
                 "share/locale/{s}/LC_MESSAGES/{s}.mo",
-                .{ target_locale, domain },
+                .{ target_locale, @import("../build_config.zig").bundle_id },
             ),
         ).step);
     }

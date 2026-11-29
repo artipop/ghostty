@@ -60,6 +60,9 @@ class UpdateController {
     ///
     /// This is typically connected to a menu item action.
     func checkForUpdates() {
+        // The feed only has official builds, which would replace this fork.
+        guard Bundle.main.bundleIdentifier == "com.mitchellh.ghostty" else { return }
+
         // If we're already idle, then just check for updates immediately.
         if viewModel.state == .idle {
             updater.checkForUpdates()

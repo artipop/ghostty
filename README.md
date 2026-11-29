@@ -1,3 +1,7 @@
+> **Oy** (a working name) is a fork of [Ghostty](https://github.com/ghostty-org/ghostty).
+> It installs next to official Ghostty and keeps its own settings in `~/.config/oy/`.
+> Development happens on the `dev` branch. Everything below is Ghostty's own README.
+
 <!-- LOGO -->
 <h1>
 <p align="center">
