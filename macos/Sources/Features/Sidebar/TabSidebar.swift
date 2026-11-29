@@ -120,19 +120,71 @@ enum TabSidebar {
             group: group)
     }
 
-    /// Moves a tab to the end of a group.
+    /// Moves a tab to the end of a group and selects it.
     static func move(_ controller: TerminalController, to group: SidebarGroup) {
-        guard controller.sidebarGroup !== group, let window = controller.window else { return }
+        guard controller.sidebarGroup !== group else { return }
+        move(controller, to: group, before: nil)
+        select(controller)
+    }
 
-        let others = controllers(in: window).filter { $0 !== controller }
-        let anchor = others.last { $0.sidebarGroup === group }?.window ?? others.last?.window
+    /// Moves a tab into a group, before `next` or to the end of the group. The
+    /// selected tab stays selected.
+    static func move(
+        _ controller: TerminalController,
+        to group: SidebarGroup,
+        before next: TerminalController?
+    ) {
+        guard let window = controller.window else { return }
+
+        let all = controllers(in: window)
+        let order = SidebarLayout.order(
+            all.compactMap(\.window),
+            keys: all.map(\.sidebarGroup.id),
+            moving: window,
+            to: group.id,
+            before: next?.window)
+
         controller.sidebarGroup = group
-
-        guard let anchor, let tabGroup = window.tabGroup else { return }
-        tabGroup.removeWindow(window)
-        anchor.addTabbedWindowSafely(window, ordered: .above)
-        window.makeKeyAndOrderFront(nil)
+        reorder(window.tabGroup, to: order)
         controller.relabelTabs()
+    }
+
+    /// Puts the native tabs in the given order. The selected window is never
+    /// taken out of the tab group, which would show another tab for a moment:
+    /// the other windows move around it.
+    private static func reorder(_ tabGroup: NSWindowTabGroup?, to order: [NSWindow]) {
+        guard let tabGroup,
+              let selected = tabGroup.selectedWindow,
+              let pivot = order.firstIndex(of: selected),
+              tabGroup.windows != order else { return }
+
+        NSAnimationContext.beginGrouping()
+        defer { NSAnimationContext.endGrouping() }
+        NSAnimationContext.current.duration = 0
+
+        func place(_ window: NSWindow, nextTo anchor: NSWindow, offset: Int) {
+            let windows = tabGroup.windows
+            if let index = windows.firstIndex(of: anchor),
+               windows.indices.contains(index + offset),
+               windows[index + offset] === window { return }
+
+            tabGroup.removeWindow(window)
+            anchor.addTabbedWindowSafely(window, ordered: offset > 0 ? .above : .below)
+        }
+
+        var anchor = selected
+        for window in order[(pivot + 1)...] {
+            place(window, nextTo: anchor, offset: 1)
+            anchor = window
+        }
+
+        anchor = selected
+        for window in order[..<pivot].reversed() {
+            place(window, nextTo: anchor, offset: -1)
+            anchor = window
+        }
+
+        tabGroup.selectedWindow = selected
     }
 
     /// Called before the selected tab closes: AppKit would select the next tab,
@@ -183,11 +235,21 @@ enum TabSidebar {
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             group.name = textField.stringValue.isEmpty ? nil : textField.stringValue
-            for controller in TerminalController.all where controller.sidebarGroup === group {
-                controller.invalidateRestorableState()
-            }
-            setNeedsRefresh()
+            changed(group)
         }
+    }
+
+    static func toggleCollapsed(_ group: SidebarGroup) {
+        group.isCollapsed.toggle()
+        changed(group)
+    }
+
+    /// Saves and redraws after a change to a group.
+    private static func changed(_ group: SidebarGroup) {
+        for controller in TerminalController.all where controller.sidebarGroup === group {
+            controller.invalidateRestorableState()
+        }
+        setNeedsRefresh()
     }
 
     static func close(_ group: SidebarGroup, from controller: TerminalController) {

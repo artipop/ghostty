@@ -71,6 +71,16 @@
         }
       }
     },
+    "Collapse Group" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свернуть группу"
+          }
+        }
+      }
+    },
     "Close Group" : {
       "localizations" : {
         "ru" : {
@@ -127,6 +137,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ошибка"
+          }
+        }
+      }
+    },
+    "Expand Group" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Развернуть группу"
           }
         }
       }

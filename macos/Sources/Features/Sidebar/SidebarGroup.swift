@@ -11,9 +11,22 @@ final class SidebarGroup: Codable {
     /// working directory of its first tab.
     var name: String?
 
-    init(id: UUID = UUID(), name: String? = nil) {
+    /// A collapsed group hides its rows, except the selected tab.
+    var isCollapsed: Bool
+
+    init(id: UUID = UUID(), name: String? = nil, isCollapsed: Bool = false) {
         self.id = id
         self.name = name
+        self.isCollapsed = isCollapsed
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+
+        // State saved by an earlier version has no such key.
+        isCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
     }
 
     /// Restored groups by id, held weakly.
@@ -56,6 +69,28 @@ enum SidebarLayout {
             }
         }
 
+        return result
+    }
+
+    /// The tab order after `item` is dropped into the group `key`: before `next`,
+    /// or at the end of the group when `next` is nil. A group without other tabs
+    /// goes to the end. `keys` are the groups of `items`, in the same order.
+    static func order<Item: Equatable, Key: Equatable>(
+        _ items: [Item],
+        keys: [Key],
+        moving item: Item,
+        to key: Key,
+        before next: Item?
+    ) -> [Item] {
+        guard items.contains(item), next != item else { return items }
+
+        let others = zip(items, keys).filter { $0.0 != item }
+        let index = next.flatMap { next in others.firstIndex { $0.0 == next && $0.1 == key } }
+            ?? others.lastIndex { $0.1 == key }.map { $0 + 1 }
+            ?? others.count
+
+        var result = others.map(\.0)
+        result.insert(item, at: index)
         return result
     }
 

@@ -22,6 +22,35 @@ struct SidebarLayoutTests {
         #expect(SidebarLayout.clampMove(from: from, to: to, keys: keys) == expected)
     }
 
+    @Test(arguments: [
+        // Into another group, before a tab and at its end.
+        (item: "a1", key: "b", next: "b2", expected: ["a2", "b1", "a1", "b2", "c1"]),
+        (item: "a1", key: "b", next: nil, expected: ["a2", "b1", "b2", "a1", "c1"]),
+        (item: "c1", key: "a", next: "a1", expected: ["c1", "a1", "a2", "b1", "b2"]),
+        // Inside its own group.
+        (item: "a2", key: "a", next: "a1", expected: ["a2", "a1", "b1", "b2", "c1"]),
+        (item: "a1", key: "a", next: nil, expected: ["a2", "a1", "b1", "b2", "c1"]),
+        (item: "a1", key: "a", next: "a1", expected: ["a1", "a2", "b1", "b2", "c1"]),
+        // A new group goes to the end.
+        (item: "a1", key: "d", next: nil, expected: ["a2", "b1", "b2", "c1", "a1"]),
+        // A tab of another group cannot split the target group.
+        (item: "a1", key: "b", next: "c1", expected: ["a2", "b1", "b2", "a1", "c1"]),
+    ] as [(item: String, key: String, next: String?, expected: [String])])
+    func dropOrder(item: String, key: String, next: String?, expected: [String]) {
+        let items = ["a1", "a2", "b1", "b2", "c1"]
+        let keys = items.map { String($0.prefix(1)) }
+
+        #expect(SidebarLayout.order(items, keys: keys, moving: item, to: key, before: next) == expected)
+    }
+
+    @Test func collapsedStateIsSavedAndOptional() throws {
+        let data = try JSONEncoder().encode(SidebarGroup(isCollapsed: true))
+        #expect(try JSONDecoder().decode(SidebarGroup.self, from: data).isCollapsed)
+
+        let old = Data(#"{"id":"6F2B3C1E-0000-4000-8000-000000000000","name":"work"}"#.utf8)
+        #expect(try !JSONDecoder().decode(SidebarGroup.self, from: old).isCollapsed)
+    }
+
     @Test func restoredTabsShareTheirGroup() throws {
         let data = try JSONEncoder().encode(SidebarGroup(name: "work"))
         let first = SidebarGroup.shared(try JSONDecoder().decode(SidebarGroup.self, from: data))

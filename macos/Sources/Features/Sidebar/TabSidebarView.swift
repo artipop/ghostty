@@ -46,10 +46,26 @@ final class TabSidebarModel: ObservableObject {
         let id: UUID
         let group: SidebarGroup
         let name: String
+        let isCollapsed: Bool
         let tabs: [Tab]
 
+        var visibleTabs: [Tab] {
+            isCollapsed ? tabs.filter(\.isSelected) : tabs
+        }
+
+        /// The most urgent status among the tabs that have no row.
+        var hiddenStatus: Ghostty.ProgramStatus.State? {
+            guard isCollapsed else { return nil }
+            return tabs.filter { !$0.isSelected }
+                .compactMap(\.status)
+                .max { $0.urgency < $1.urgency }
+        }
+
         static func == (lhs: Group, rhs: Group) -> Bool {
-            lhs.id == rhs.id && lhs.name == rhs.name && lhs.tabs == rhs.tabs
+            lhs.id == rhs.id &&
+            lhs.name == rhs.name &&
+            lhs.isCollapsed == rhs.isCollapsed &&
+            lhs.tabs == rhs.tabs
         }
     }
 
@@ -98,6 +114,7 @@ final class TabSidebarModel: ObservableObject {
                 id: section.key,
                 group: group,
                 name: group.name ?? Self.defaultName(of: section.items[0]),
+                isCollapsed: group.isCollapsed,
                 tabs: section.items.map { Tab($0, isSelected: $0 === controller) })
         }
 
@@ -211,14 +228,30 @@ private struct TabSidebarGroupView: View {
     let model: TabSidebarModel
     let group: TabSidebarModel.Group
     @State private var isHovered = false
+    @State private var dropPosition: TabSidebarDropPosition?
+
+    private static let headerHeight: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
+                Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 10)
+
                 Text(group.name)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
+
+                if let status = group.hiddenStatus, let color = status.color {
+                    Circle()
+                        .fill(color)
+                        .frame(width: 8, height: 8)
+                        .help(status.label ?? "")
+                        .accessibilityLabel(status.label ?? "")
+                }
 
                 Spacer(minLength: 0)
 
@@ -232,11 +265,24 @@ private struct TabSidebarGroupView: View {
                 .opacity(isHovered ? 1 : 0)
                 .help("New Tab in Group")
             }
-            .padding(.leading, 6)
+            .padding(.leading, 2)
+            .frame(height: Self.headerHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(Color.accentColor.opacity(dropPosition == nil ? 0 : 0.25))
+            )
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
-            .onTapGesture(count: 2, perform: rename)
+            .onTapGesture(perform: click)
+            .onDrop(of: [.ghosttySidebarTab], delegate: TabSidebarDropDelegate(
+                target: model.controller,
+                height: Self.headerHeight,
+                position: $dropPosition,
+                perform: { controller, _ in
+                    TabSidebar.move(controller, to: group.group, before: nil)
+                }))
             .contextMenu {
+                Button(group.isCollapsed ? "Expand Group" : "Collapse Group", action: toggle)
                 Button("New Tab", action: newTab)
                 Button("Rename Group…", action: rename)
                 Divider()
@@ -245,11 +291,26 @@ private struct TabSidebarGroupView: View {
                 }
             }
 
-            ForEach(group.tabs) { tab in
-                TabSidebarRow(tab: tab, otherGroups: model.groups.filter { $0.id != group.id })
+            ForEach(group.visibleTabs) { tab in
+                TabSidebarRow(
+                    model: model,
+                    group: group,
+                    tab: tab,
+                    otherGroups: model.groups.filter { $0.id != group.id })
                     .id(tab.id)
             }
         }
+    }
+
+    private func toggle() {
+        TabSidebar.toggleCollapsed(group.group)
+    }
+
+    /// A click collapses or expands without waiting for a possible second click.
+    /// The second click of a double click takes that back and renames.
+    private func click() {
+        toggle()
+        if NSApp.currentEvent?.clickCount == 2 { rename() }
     }
 
     private func newTab() {
@@ -263,9 +324,14 @@ private struct TabSidebarGroupView: View {
 }
 
 private struct TabSidebarRow: View {
+    let model: TabSidebarModel
+    let group: TabSidebarModel.Group
     let tab: TabSidebarModel.Tab
     let otherGroups: [TabSidebarModel.Group]
     @State private var isHovered = false
+    @State private var dropPosition: TabSidebarDropPosition?
+
+    private static let height: CGFloat = 26
 
     var body: some View {
         HStack(spacing: 6) {
@@ -320,7 +386,7 @@ private struct TabSidebarRow: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(height: 26)
+        .frame(height: Self.height)
         .background(
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.primary.opacity(tab.isSelected ? 0.14 : (isHovered ? 0.07 : 0)))
@@ -350,8 +416,34 @@ private struct TabSidebarRow: View {
                 if let controller = tab.controller { TabSidebar.close(controller) }
             }
         }
+        .overlay(alignment: dropPosition == .after ? .bottom : .top) {
+            if dropPosition != nil {
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(height: 2)
+            }
+        }
+        .onDrag { TabSidebarDrag.begin(tab.controller) }
+        .onDrop(of: [.ghosttySidebarTab], delegate: TabSidebarDropDelegate(
+            target: model.controller,
+            height: Self.height,
+            position: $dropPosition,
+            perform: drop))
         .help(tab.title)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(tab.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func drop(_ dragged: TerminalController, _ position: TabSidebarDropPosition) {
+        guard let controller = tab.controller, dragged !== controller else { return }
+
+        var next: TerminalController? = controller
+        if position == .after {
+            // The tab that follows in the group, hidden ones included.
+            let rest = group.tabs.drop { $0.id != tab.id }.dropFirst()
+            next = rest.compactMap(\.controller).first { $0 !== dragged }
+        }
+
+        TabSidebar.move(dragged, to: group.group, before: next)
     }
 }

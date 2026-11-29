@@ -112,6 +112,18 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>org.deffun.oy.sidebarTab</string>
+			<key>UTTypeDescription</key>
+			<string>Sidebar Tab</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>org.deffun.oy.surfaceId</string>
 			<key>UTTypeDescription</key>
 			<string>Ghostty Surface Identifier</string>
