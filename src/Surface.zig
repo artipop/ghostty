@@ -68,6 +68,9 @@ const max_active_key_tables = 8;
 /// values.
 id: u64,
 
+/// The last program status (OSC 7501), for the panes tool of the MCP server.
+oy_program_status: ?@import("termio/program_status.zig").Summary = null,
+
 /// Allocator
 alloc: Allocator,
 
@@ -680,6 +683,7 @@ pub fn init(
                 "GHOSTTY_SURFACE_ID",
                 std.mem.print(&buf, "0x{x:0>16}", .{self.id}) catch unreachable,
             );
+            try env.put("OY_MCP_TOKEN", &@import("oy/mcp.zig").token(self.id));
 
             break :termio_env env;
         };
@@ -1187,6 +1191,7 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
         },
 
         .program_status => |v| {
+            self.oy_program_status = v;
             _ = self.rt_app.performAction(
                 .{ .surface = self },
                 .program_status,

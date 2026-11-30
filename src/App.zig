@@ -16,6 +16,7 @@ const BlockingQueue = @import("datastruct/main.zig").BlockingQueue;
 const renderer = @import("renderer.zig");
 const font = @import("font/main.zig");
 const global = @import("global.zig");
+const oy_mcp = @import("oy/mcp.zig");
 
 const log = std.log.scoped(.app);
 
@@ -45,6 +46,9 @@ focused: bool = true,
 /// The last focused surface. This surface may not be valid;
 /// you must always call hasSurface to validate it.
 focused_surface: ?*Surface = null,
+
+/// The MCP server agents in the panes use. Started on the first tick.
+oy_mcp_server: union(enum) { not_started, running: *oy_mcp.Server, failed } = .not_started,
 
 /// The mailbox that can be used to send this thread messages. Note
 /// this is a blocking queue so if it is full you will get errors (or block).
@@ -134,6 +138,8 @@ pub fn init(
 }
 
 pub fn deinit(self: *App) void {
+    if (self.oy_mcp_server == .running) self.oy_mcp_server.running.close();
+
     // Clean up all our surfaces
     for (self.surfaces.items) |surface| surface.deinit();
     self.surfaces.deinit(self.alloc);
@@ -149,6 +155,7 @@ pub fn deinit(self: *App) void {
     // else can be pushed.
     while (self.mailbox.pop(global.io())) |message| switch (message) {
         .surface_message => |msg| msg.message.deinit(),
+        .oy_mcp => |call| call.cancel(),
         else => {},
     };
 
@@ -169,8 +176,30 @@ pub fn destroy(self: *App) void {
 /// events. This should be called by the application runtime on every loop
 /// tick.
 pub fn tick(self: *App, rt_app: *apprt.App) !void {
+    if (self.oy_mcp_server == .not_started) self.startMCPServer(rt_app);
+
     // Drain our mailbox
     try self.drainMailbox(rt_app);
+}
+
+fn startMCPServer(self: *App, rt_app: *apprt.App) void {
+    const port: u16 = port: {
+        var env = global.environMap() catch break :port oy_mcp.default_port;
+        defer env.deinit();
+        const text = env.get("OY_MCP_PORT") orelse break :port oy_mcp.default_port;
+        break :port std.fmt.parseInt(u16, text, 10) catch oy_mcp.default_port;
+    };
+    if (port == 0) {
+        self.oy_mcp_server = .failed;
+        return;
+    }
+    const mailbox: Mailbox = .{ .rt_app = rt_app, .mailbox = &self.mailbox };
+    self.oy_mcp_server = if (oy_mcp.Server.start(self.alloc, mailbox, port)) |server|
+        .{ .running = server }
+    else |err| failed: {
+        log.warn("MCP server did not start on port {d} err={}", .{ port, err });
+        break :failed .failed;
+    };
 }
 
 /// Update the configuration associated with the app. This can only be
@@ -297,6 +326,7 @@ fn drainMailbox(self: *App, rt_app: *apprt.App) !void {
             ),
             .new_window => |msg| try self.newWindow(rt_app, msg),
             .surface_message => |msg| try self.surfaceMessage(msg.surface_id, msg.message),
+            .oy_mcp => |call| call.run(self, rt_app),
 
             // If we're quitting, then we set the quit flag and stop
             // draining the mailbox immediately. This lets us defer
@@ -574,6 +604,9 @@ pub const Message = union(enum) {
         surface_id: u64,
         message: apprt.surface.Message,
     },
+
+    /// A tool call from an agent, run on the app thread.
+    oy_mcp: *oy_mcp.Call,
 
     const NewWindow = struct {
         /// The parent surface. It must be alive when the message is

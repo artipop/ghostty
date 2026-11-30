@@ -245,6 +245,7 @@ class AppDelegate: NSObject,
 
         // Before the config loads, which sets the menu images and shortcuts.
         TabSidebar.installMenuItems(newTab: menuNewTab, changeTabTitle: menuChangeTabTitle)
+        installAgentControlMenuItem(after: menuSplitDown)
 
         // Initial config loading
         ghosttyConfigDidChange(config: ghostty.config)

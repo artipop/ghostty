@@ -41,6 +41,36 @@
         }
       }
     },
+    "Add" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить"
+          }
+        }
+      }
+    },
+    "Adds Oy to the tools of Claude Code and Codex. Then you can ask an agent to split the terminal, switch to a pane or look at what another pane shows. Agents can't type into panes." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oy появится среди инструментов Claude Code и Codex. После этого агента можно попросить разделить терминал, перейти в другую панель или посмотреть, что в ней. Печатать в панели агенты не могут."
+          }
+        }
+      }
+    },
+    "Agents can control panes" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты могут управлять панелями"
+          }
+        }
+      }
+    },
     "All terminal sessions in this window will be terminated." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -289,6 +319,16 @@
         }
       }
     },
+    "For %@. Start a new agent session." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для %@. Начните новую сессию агента."
+          }
+        }
+      }
+    },
     "Group" : {
       "localizations" : {
         "ru" : {
@@ -329,12 +369,42 @@
         }
       }
     },
+    "Let agents control panes?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить агентам управлять панелями?"
+          }
+        }
+      }
+    },
+    "Let Agents Control Panes…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить агентам управлять панелями…"
+          }
+        }
+      }
+    },
     "Move to Group" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Переместить в группу"
+          }
+        }
+      }
+    },
+    "Neither the claude nor the codex command was found in your shell." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В вашем shell нет ни команды claude, ни команды codex."
           }
         }
       }
@@ -375,6 +445,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Новая вкладка в группе"
+          }
+        }
+      }
+    },
+    "No agents found" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты не найдены"
           }
         }
       }
