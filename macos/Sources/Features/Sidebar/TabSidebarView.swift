@@ -238,14 +238,6 @@ private struct TabSidebarGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 10)
-                    // Keeps its place, so that group names stay aligned.
-                    .opacity(group.canCollapse ? 1 : 0)
-                    .accessibilityHidden(!group.canCollapse)
-
                 Text(group.name)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.secondary)
@@ -261,6 +253,16 @@ private struct TabSidebarGroupView: View {
 
                 Spacer(minLength: 0)
 
+                // On the right, as in macOS sidebars, so that the group name
+                // starts left of the tab titles. A collapsed group always shows it.
+                if group.canCollapse {
+                    Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 14)
+                        .opacity(group.isCollapsed || isHovered ? 1 : 0)
+                }
+
                 Button(action: newTab) {
                     Image(systemName: "plus")
                         .frame(width: 18, height: 18)
@@ -271,7 +273,7 @@ private struct TabSidebarGroupView: View {
                 .opacity(isHovered ? 1 : 0)
                 .help("New Tab in Group")
             }
-            .padding(.leading, 2)
+            .padding(.leading, 6)
             .frame(height: Self.headerHeight)
             .background(
                 RoundedRectangle(cornerRadius: 5)
