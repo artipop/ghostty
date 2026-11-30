@@ -56,6 +56,9 @@ fi
             "${_ghostty_file:t}"
             'builtin' 'unfunction' '--' "${_ghostty_file:t}"
         fi
+        # Oy's additions, in a file of their own.
+        _ghostty_file="${${(%):-%x}:A:h}"/oy-integration
+        [[ ! -r "$_ghostty_file" ]] || 'builtin' 'source' '--' "$_ghostty_file"
     fi
     'builtin' 'unset' '_ghostty_file'
 }

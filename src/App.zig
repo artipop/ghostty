@@ -17,6 +17,7 @@ const renderer = @import("renderer.zig");
 const font = @import("font/main.zig");
 const global = @import("global.zig");
 const oy_mcp = @import("oy/mcp.zig");
+const oy_coord = @import("oy/coordinator.zig");
 
 const log = std.log.scoped(.app);
 
@@ -49,6 +50,9 @@ focused_surface: ?*Surface = null,
 
 /// The MCP server agents in the panes use. Started on the first tick.
 oy_mcp_server: union(enum) { not_started, running: *oy_mcp.Server, failed } = .not_started,
+
+/// The agent asked with `@` in a shell. Started with the MCP server.
+oy_coordinator: ?*oy_coord.Coordinator = null,
 
 /// The mailbox that can be used to send this thread messages. Note
 /// this is a blocking queue so if it is full you will get errors (or block).
@@ -156,6 +160,7 @@ pub fn deinit(self: *App) void {
     while (self.mailbox.pop(global.io())) |message| switch (message) {
         .surface_message => |msg| msg.message.deinit(),
         .oy_mcp => |call| call.cancel(),
+        .oy_coordinator => |event| event.destroy(),
         else => {},
     };
 
@@ -183,18 +188,19 @@ pub fn tick(self: *App, rt_app: *apprt.App) !void {
 }
 
 fn startMCPServer(self: *App, rt_app: *apprt.App) void {
-    const port: u16 = port: {
-        var env = global.environMap() catch break :port oy_mcp.default_port;
-        defer env.deinit();
-        const text = env.get("OY_MCP_PORT") orelse break :port oy_mcp.default_port;
-        break :port std.fmt.parseInt(u16, text, 10) catch oy_mcp.default_port;
-    };
+    const port = oy_mcp.configuredPort();
     if (port == 0) {
         self.oy_mcp_server = .failed;
         return;
     }
     const mailbox: Mailbox = .{ .rt_app = rt_app, .mailbox = &self.mailbox };
-    self.oy_mcp_server = if (oy_mcp.Server.start(self.alloc, mailbox, port)) |server|
+    self.oy_coordinator = oy_coord.Coordinator.create(
+        self.alloc,
+        mailbox,
+        port,
+        coordinatorOption(rt_app),
+    ) catch null;
+    self.oy_mcp_server = if (oy_mcp.Server.start(self.alloc, mailbox, port, self.oy_coordinator)) |server|
         .{ .running = server }
     else |err| failed: {
         log.warn("MCP server did not start on port {d} err={}", .{ port, err });
@@ -202,10 +208,21 @@ fn startMCPServer(self: *App, rt_app: *apprt.App) void {
     };
 }
 
+/// The `coordinator` option, from the apprt's config.
+fn coordinatorOption(rt_app: *apprt.App) []const u8 {
+    const config: *const Config = if (comptime @hasField(apprt.App, "config"))
+        &rt_app.config
+    else
+        rt_app.app.getConfig();
+    return config.coordinator;
+}
+
 /// Update the configuration associated with the app. This can only be
 /// called from the main thread. The caller owns the config memory. The
 /// memory can be freed immediately when this returns.
 pub fn updateConfig(self: *App, rt_app: *apprt.App, config: *const Config) !void {
+    if (self.oy_coordinator) |c| c.setOption(config.coordinator);
+
     // Go through and update all of the surface configurations.
     for (self.surfaces.items) |surface| {
         try surface.core().handleMessage(.{ .change_config = config });
@@ -327,6 +344,10 @@ fn drainMailbox(self: *App, rt_app: *apprt.App) !void {
             .new_window => |msg| try self.newWindow(rt_app, msg),
             .surface_message => |msg| try self.surfaceMessage(msg.surface_id, msg.message),
             .oy_mcp => |call| call.run(self, rt_app),
+            .oy_coordinator => |event| if (self.oy_coordinator) |c|
+                c.deliver(rt_app, event)
+            else
+                event.destroy(),
 
             // If we're quitting, then we set the quit flag and stop
             // draining the mailbox immediately. This lets us defer
@@ -607,6 +628,9 @@ pub const Message = union(enum) {
 
     /// A tool call from an agent, run on the app thread.
     oy_mcp: *oy_mcp.Call,
+
+    /// Something from the coordinator for the user to see.
+    oy_coordinator: *oy_coord.Event,
 
     const NewWindow = struct {
         /// The parent surface. It must be alive when the message is

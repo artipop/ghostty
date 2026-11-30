@@ -370,6 +370,10 @@ pub const Action = union(Key) {
     /// What the program running in the target says it is doing (OSC 7501).
     program_status: ProgramStatus,
 
+    /// Something from the coordinator agent for the user to see: that it is
+    /// working on an ask, its reply, a failure or a permission request.
+    oy_coordinator: OyCoordinator.Ref,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -444,6 +448,7 @@ pub const Action = union(Key) {
         resize_window,
         set_window_theme,
         program_status,
+        oy_coordinator,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
@@ -815,6 +820,41 @@ pub const Pwd = struct {
     ) !void {
         try writer.print("{s}{{ {s} }}", .{ @typeName(@This()), value.pwd });
     }
+};
+
+/// Passed by pointer: the action union has room for 24 bytes only.
+///
+/// Sync with: ghostty_action_oy_coordinator_s
+pub const OyCoordinator = extern struct {
+    kind: Kind,
+    /// The ask this is about; 0 for a permission request.
+    ask: u64,
+    /// The pane that asked, as `GHOSTTY_SURFACE_ID`; 0 for a permission request.
+    pane: u64,
+    /// For a permission request: the id for `ghostty_app_oy_coordinator_answer`.
+    permission: u64,
+    /// The ask, the reply, the failure, or what the agent wants to do.
+    text: [*:0]const u8,
+    /// For a permission request: the tool's input, as JSON.
+    detail: [*:0]const u8,
+    /// For a permission request: the option names and kinds (`allow_once`,
+    /// `allow_always`, `reject_once`, `reject_always`), one per line.
+    options: [*:0]const u8,
+    option_kinds: [*:0]const u8,
+
+    /// Sync with: ghostty_action_oy_coordinator_kind_e
+    pub const Kind = enum(c_int) { working, reply, failed, permission };
+
+    /// The action's value: a pointer, valid during the action.
+    pub const Ref = struct {
+        ptr: *const OyCoordinator,
+
+        pub const C = *const OyCoordinator;
+
+        pub fn cval(self: Ref) C {
+            return self.ptr;
+        }
+    };
 };
 
 /// The desktop notification to show.

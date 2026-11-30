@@ -1735,6 +1735,12 @@ pub const CAPI = struct {
         };
     }
 
+    /// Answer a permission request of the coordinator agent with the index
+    /// of one of its options, or -1 to cancel it.
+    export fn ghostty_app_oy_coordinator_answer(v: *App, permission: u64, option: i32) void {
+        if (v.core_app.oy_coordinator) |c| c.answer(permission, option);
+    }
+
     /// Return the userdata associated with the app.
     export fn ghostty_app_userdata(v: *App) ?*anyopaque {
         return v.opts.userdata;

@@ -3901,6 +3901,26 @@ else
 /// notifications using certain escape sequences such as OSC 9 or OSC 777.
 @"desktop-notifications": bool = true,
 
+/// The agent that answers `@ ...` typed in a shell (zsh only for now). It
+/// runs outside the panes, in the directory of the pane that asked, and can
+/// split, focus and read panes. It asks before it does anything.
+///
+/// The value is one of:
+///
+///   * `claude` - Claude Code, through the ACP adapter `claude-agent-acp`
+///     (or `npx @agentclientprotocol/claude-agent-acp` when it is not
+///     installed).
+///
+///   * `codex` - Codex, through `codex-acp` (or its npm package).
+///
+///   * `gemini` - Gemini CLI, which speaks ACP itself.
+///
+///   * Any other value is a shell command that starts an agent speaking ACP
+///     (Agent Client Protocol) on its standard input and output.
+///
+/// The agent uses its own sign-in and settings. The default is `claude`.
+coordinator: []const u8 = "claude",
+
 /// How to tell that a program reporting its status (OSC 7501), such as Claude
 /// Code or Codex, needs the user, finished or failed. Only implemented on macOS.
 ///

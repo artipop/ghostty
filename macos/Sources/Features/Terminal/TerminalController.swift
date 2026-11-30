@@ -1152,6 +1152,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
                     .overlay(alignment: .bottomTrailing) {
                         AgentNotificationOverlay(controller: self)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        CoordinatorOverlay(controller: self)
+                    }
             }
         }
 

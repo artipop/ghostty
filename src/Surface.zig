@@ -683,7 +683,19 @@ pub fn init(
                 "GHOSTTY_SURFACE_ID",
                 std.mem.print(&buf, "0x{x:0>16}", .{self.id}) catch unreachable,
             );
-            try env.put("OY_MCP_TOKEN", &@import("oy/mcp.zig").token(self.id));
+            {
+                const oy_mcp = @import("oy/mcp.zig");
+                const port = oy_mcp.configuredPort();
+                if (port != 0) {
+                    try env.put("OY_MCP_TOKEN", &oy_mcp.token(self.id));
+                    var url_buf: [64]u8 = undefined;
+                    try env.put("OY_MCP_URL", std.fmt.bufPrint(
+                        &url_buf,
+                        "http://127.0.0.1:{d}/mcp",
+                        .{port},
+                    ) catch unreachable);
+                }
+            }
 
             break :termio_env env;
         };

@@ -17,6 +17,7 @@ const Allocator = std.mem.Allocator;
 const HmacSha256 = std.crypto.auth.hmac.sha2.HmacSha256;
 
 const App = @import("../App.zig");
+const Coordinator = @import("coordinator.zig").Coordinator;
 const Surface = @import("../Surface.zig");
 const apprt = @import("../apprt.zig");
 const terminal = @import("../terminal/main.zig");
@@ -26,6 +27,14 @@ const log = std.log.scoped(.oy_mcp);
 
 /// Debug builds use their own port so they can run next to a release.
 pub const default_port: u16 = if (builtin.mode == .debug) 47502 else 47501;
+
+/// The port from `OY_MCP_PORT`, or the default. 0 turns the server off.
+pub fn configuredPort() u16 {
+    var env = global.environMap() catch return default_port;
+    defer env.deinit();
+    const text = env.get("OY_MCP_PORT") orelse return default_port;
+    return std.fmt.parseInt(u16, text, 10) catch default_port;
+}
 
 /// Requests bigger than this are refused.
 const max_body = 1 << 20;
@@ -95,6 +104,8 @@ fn parsePaneId(text: []const u8) ?u64 {
 pub const Server = struct {
     mailbox: App.Mailbox,
     port: u16,
+    /// Answers `POST /ask`, from `@ ...` in a shell.
+    coordinator: ?*Coordinator,
 
     /// Set when the app goes away. Under `lock`, so no call is pushed to a
     /// mailbox that is gone.
@@ -103,10 +114,10 @@ pub const Server = struct {
 
     /// Start listening on a thread of its own. The server is never freed:
     /// the thread may still be blocked in accept when the app quits.
-    pub fn start(alloc: Allocator, mailbox: App.Mailbox, port: u16) !*Server {
+    pub fn start(alloc: Allocator, mailbox: App.Mailbox, port: u16, coordinator: ?*Coordinator) !*Server {
         _ = getSecret();
         const self = try alloc.create(Server);
-        self.* = .{ .mailbox = mailbox, .port = port };
+        self.* = .{ .mailbox = mailbox, .port = port, .coordinator = coordinator };
         const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
         var listener = try address.listen(global.io(), .{ .reuse_address = true });
         errdefer listener.deinit(global.io());
@@ -171,7 +182,7 @@ pub const Server = struct {
             // the origin; the token already keeps pages out, this is the
             // second lock.
             if (origin) |o| if (!isLocalOrigin(o)) break :status .forbidden;
-            if (!std.mem.eql(u8, path, "/mcp")) break :status .not_found;
+            if (!std.mem.eql(u8, path, "/mcp") and !std.mem.eql(u8, path, "/ask")) break :status .not_found;
             if (method != .POST) break :status .method_not_allowed;
             if (caller(authorization) == null) break :status .unauthorized;
             break :status .ok;
@@ -183,6 +194,11 @@ pub const Server = struct {
         const body = body_reader.allocRemaining(arena, .limited(max_body)) catch
             return request.respond("", .{ .status = .payload_too_large, .keep_alive = false });
 
+        if (std.mem.eql(u8, path, "/ask")) {
+            const accepted = self.ask(arena, body, caller(authorization).?);
+            return request.respond("", .{ .status = if (accepted) .accepted else .bad_request, .keep_alive = false });
+        }
+
         const reply = try handle(self, arena, body, caller(authorization).?);
         if (reply) |json| {
             try request.respond(json, .{
@@ -193,6 +209,21 @@ pub const Server = struct {
             // A notification or a response from the client: nothing to say.
             try request.respond("", .{ .status = .accepted, .keep_alive = false });
         }
+    }
+
+    /// `{"text": "...", "cwd": "...", "path": "..."}` from the shell of a pane.
+    fn ask(self: *Server, arena: Allocator, body: []const u8, from: u64) bool {
+        const coordinator = self.coordinator orelse return false;
+        const Ask = struct { text: []const u8, cwd: []const u8, path: ?[]const u8 = null };
+        const a = std.json.parseFromSliceLeaky(Ask, arena, body, .{ .ignore_unknown_fields = true }) catch
+            return false;
+        const text = std.mem.trim(u8, a.text, " \t\n");
+        if (text.len == 0 or !std.fs.path.isAbsolute(a.cwd)) return false;
+        coordinator.ask(from, text, a.cwd, a.path) catch |err| {
+            log.warn("ask failed err={}", .{err});
+            return false;
+        };
+        return true;
     }
 
     /// Run a call on the app thread and wait for it. False when the app is

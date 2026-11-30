@@ -714,6 +714,9 @@ extension Ghostty {
             case GHOSTTY_ACTION_PROGRAM_STATUS:
                 programStatus(app, target: target, v: action.action.program_status)
 
+            case GHOSTTY_ACTION_OY_COORDINATOR:
+                Coordinator.receive(app, action.action.oy_coordinator)
+
             case GHOSTTY_ACTION_CONFIG_CHANGE:
                 configChange(app, target: target, v: action.action.config_change)
 

@@ -964,6 +964,26 @@ typedef struct {
   const char* msg;
 } ghostty_action_program_status_s;
 
+// apprt.action.OyCoordinator.Kind
+typedef enum {
+  GHOSTTY_OY_COORDINATOR_WORKING,
+  GHOSTTY_OY_COORDINATOR_REPLY,
+  GHOSTTY_OY_COORDINATOR_FAILED,
+  GHOSTTY_OY_COORDINATOR_PERMISSION,
+} ghostty_action_oy_coordinator_kind_e;
+
+// apprt.action.OyCoordinator.C
+typedef struct {
+  ghostty_action_oy_coordinator_kind_e kind;
+  uint64_t ask;
+  uint64_t pane;
+  uint64_t permission;
+  const char* text;
+  const char* detail;
+  const char* options;
+  const char* option_kinds;
+} ghostty_action_oy_coordinator_s;
+
 // apprt.action.CommandFinished.C
 typedef struct {
   // -1 if no exit code was reported, otherwise 0-255
@@ -1068,6 +1088,7 @@ typedef enum {
   GHOSTTY_ACTION_RESIZE_WINDOW,
   GHOSTTY_ACTION_SET_WINDOW_THEME,
   GHOSTTY_ACTION_PROGRAM_STATUS,
+  GHOSTTY_ACTION_OY_COORDINATOR,
 } ghostty_action_tag_e;
 
 typedef union {
@@ -1114,6 +1135,7 @@ typedef union {
   ghostty_action_open_config_e open_config;
   ghostty_action_window_theme_e set_window_theme;
   ghostty_action_program_status_s program_status;
+  const ghostty_action_oy_coordinator_s* oy_coordinator;
 } ghostty_action_u;
 
 typedef struct {
@@ -1217,6 +1239,7 @@ GHOSTTY_API ghostty_app_t GHOSTTY_NULLABLE ghostty_app_new(const ghostty_runtime
                                              ghostty_config_t);
 GHOSTTY_API void ghostty_app_free(ghostty_app_t);
 GHOSTTY_API void ghostty_app_tick(ghostty_app_t);
+GHOSTTY_API void ghostty_app_oy_coordinator_answer(ghostty_app_t, uint64_t, int32_t);
 GHOSTTY_API void* GHOSTTY_NULLABLE ghostty_app_userdata(ghostty_app_t);
 GHOSTTY_API void ghostty_app_set_focus(ghostty_app_t, bool);
 GHOSTTY_API bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);

@@ -242,6 +242,7 @@ test {
     _ = @import("cli.zig");
     _ = @import("surface_mouse.zig");
     _ = @import("oy/mcp.zig");
+    _ = @import("oy/coordinator.zig");
 
     // Libraries
     _ = @import("tripwire.zig");
