@@ -85,6 +85,38 @@ enum TabSidebar {
         }
     }
 
+    /// The groups of a window in sidebar order, including the empty ones the
+    /// user kept.
+    static func layout(in window: NSWindow) -> [(group: SidebarGroup, tabs: [TerminalController])] {
+        let all = controllers(in: window)
+
+        // Closing tabs have an empty surface tree.
+        let tabs = all.filter { !$0.surfaceTree.isEmpty }
+        let sections = SidebarLayout.sections(tabs, by: { $0.sidebarGroup.id }).map {
+            (group: $0.items[0].sidebarGroup, tabs: $0.items)
+        }
+
+        // Every tab saves the empty groups of its window, so that closing any of
+        // them loses none. A group that has tabs again is not one of them.
+        var empty: [SidebarGroup] = []
+        for group in all.flatMap(\.emptySidebarGroups)
+        where !empty.contains(where: { $0 === group }) && !tabs.contains(where: { $0.sidebarGroup === group }) {
+            empty.append(group)
+        }
+        setEmptyGroups(empty, in: all)
+
+        return SidebarLayout.inserting(
+            empty.map { (item: (group: $0, tabs: []), position: $0.emptyPosition ?? .max) },
+            into: sections)
+    }
+
+    private static func setEmptyGroups(_ groups: [SidebarGroup], in controllers: [TerminalController]) {
+        for controller in controllers
+        where !controller.emptySidebarGroups.elementsEqual(groups, by: ===) {
+            controller.emptySidebarGroups = groups
+        }
+    }
+
     static func lastWindow(of group: SidebarGroup, in window: NSWindow) -> NSWindow? {
         controllers(in: window).last { $0.sidebarGroup === group }?.window
     }
@@ -94,26 +126,43 @@ enum TabSidebar {
     }
 
     /// Opens a tab after the last tab of the group, inheriting from that tab what
-    /// a new tab normally inherits.
+    /// a new tab normally inherits. An empty group inherits from the given tab.
     static func newTab(in group: SidebarGroup, from controller: TerminalController) {
-        guard let window = controller.window,
-              let parent = lastWindow(of: group, in: window),
-              let parentController = parent.windowController as? TerminalController else { return }
-        open(group, from: parentController)
+        guard let window = controller.window else { return }
+
+        if let parent = lastWindow(of: group, in: window) {
+            guard let parentController = parent.windowController as? TerminalController else { return }
+            _ = open(group, from: parentController)
+            return
+        }
+
+        // The group has no tab to stand next to, so put the new one in its place.
+        let next = firstTab(after: group, in: window)
+        guard let opened = open(group, from: controller) else { return }
+        move(opened, to: group, before: next)
+    }
+
+    private static func firstTab(after group: SidebarGroup, in window: NSWindow) -> TerminalController? {
+        layout(in: window)
+            .drop { $0.group !== group }
+            .dropFirst()
+            .lazy
+            .compactMap(\.tabs.first)
+            .first
     }
 
     /// Opens a tab in a new group at the end of the sidebar.
     static func newGroup(from controller: TerminalController) {
-        open(SidebarGroup(), from: controller)
+        _ = open(SidebarGroup(), from: controller)
     }
 
-    private static func open(_ group: SidebarGroup, from parent: TerminalController) {
+    private static func open(_ group: SidebarGroup, from parent: TerminalController) -> TerminalController? {
         let surface = parent.focusedSurface ?? parent.surfaceTree.root?.leftmostLeaf()
         let config = surface?.surface.map {
             Ghostty.SurfaceConfiguration(from: ghostty_surface_inherited_config($0, GHOSTTY_SURFACE_CONTEXT_TAB))
         }
 
-        _ = TerminalController.newTab(
+        return TerminalController.newTab(
             parent.ghostty,
             from: parent.window,
             withBaseConfig: config,
@@ -136,6 +185,11 @@ enum TabSidebar {
     ) {
         guard let window = controller.window else { return }
 
+        // An empty group is not in the tab order yet: its first tab goes where
+        // the sidebar shows it.
+        let next = next ?? (lastWindow(of: group, in: window) == nil ? firstTab(after: group, in: window) : nil)
+        if controller.sidebarGroup !== group { tabWillLeaveGroup(controller) }
+
         let all = controllers(in: window)
         let order = SidebarLayout.order(
             all.compactMap(\.window),
@@ -144,6 +198,7 @@ enum TabSidebar {
             to: group.id,
             before: next?.window)
 
+        if controller.sidebarGroup !== group { willAddTab(to: group, in: window) }
         controller.sidebarGroup = group
         reorder(window.tabGroup, to: order)
         controller.relabelTabs()
@@ -204,6 +259,76 @@ enum TabSidebar {
         sibling.window?.makeKeyAndOrderFront(nil)
     }
 
+    // MARK: Empty Groups
+
+    private static var emptied: [(group: SidebarGroup, window: () -> NSWindow?)] = []
+
+    /// A group being closed as a whole, which needs no question.
+    private static weak var closingGroup: SidebarGroup?
+
+    /// Called while the tab is still in its group, before it closes or moves to
+    /// another one. If it is the last tab there, the group stays and the user is
+    /// asked whether to delete it.
+    static func tabWillLeaveGroup(_ controller: TerminalController) {
+        let group = controller.sidebarGroup
+        // Without the sidebar there are no groups to ask about.
+        guard group !== closingGroup, let window = controller.window, isVisible(in: window) else { return }
+
+        let layout = layout(in: window)
+        guard let index = layout.firstIndex(where: { $0.group === group }),
+              layout[index].tabs.count == 1,
+              layout[index].tabs[0] === controller,
+              let other = controllers(in: window).first(where: { $0 !== controller }) else { return }
+
+        group.emptyPosition = index
+        group.emptyName = TabSidebarModel.defaultName(of: controller)
+        group.isCollapsed = false
+
+        // The group still has this tab here, so add it to the list directly.
+        let all = controllers(in: window)
+        setEmptyGroups(controller.emptySidebarGroups.filter { $0 !== group } + [group], in: all)
+
+        // Ask once for all the groups emptied by one action.
+        if emptied.isEmpty {
+            DispatchQueue.main.async(execute: askAboutEmptied)
+        }
+        emptied.append((group, { [weak other] in other?.window }))
+        setNeedsRefresh()
+    }
+
+    private static func askAboutEmptied() {
+        let pending = emptied
+        emptied = []
+
+        guard let window = pending.lazy.compactMap({ $0.window() }).first else { return }
+        let selected = window.tabGroup?.selectedWindow ?? window
+        let empty = layout(in: selected).filter(\.tabs.isEmpty).map(\.group)
+        let groups = pending.map(\.group).filter { group in empty.contains { $0 === group } }
+        guard !groups.isEmpty else { return }
+
+        let names = groups.map { $0.name ?? $0.emptyName ?? "" }.formatted(.list(type: .and))
+        let alert = NSAlert()
+        alert.messageText = groups.count == 1
+            ? String(localized: "Delete Group?")
+            : String(localized: "Delete Empty Groups?")
+        alert.informativeText = String(localized: "No tabs are left in: \(names).")
+        alert.addButton(withTitle: String(localized: "Delete"))
+        alert.addButton(withTitle: String(localized: "Keep")).keyEquivalent = "\u{1b}"
+
+        alert.beginSheetModal(for: selected) { [weak selected] response in
+            guard response == .alertFirstButtonReturn, let selected else { return }
+            groups.forEach { delete($0, in: selected) }
+        }
+    }
+
+    private static func delete(_ group: SidebarGroup, in window: NSWindow) {
+        let all = controllers(in: window)
+        for controller in all {
+            controller.emptySidebarGroups.removeAll { $0 === group }
+        }
+        setNeedsRefresh()
+    }
+
     // MARK: User Actions
 
     static func close(_ controller: TerminalController) {
@@ -244,9 +369,19 @@ enum TabSidebar {
         changed(group)
     }
 
+    /// Called before a tab joins a group. With fewer than two tabs the group is
+    /// shown expanded, so it must not collapse by itself when it gets another.
+    static func willAddTab(to group: SidebarGroup, in window: NSWindow) {
+        guard group.isCollapsed,
+              controllers(in: window).filter({ $0.sidebarGroup === group }).count < 2 else { return }
+        group.isCollapsed = false
+        changed(group)
+    }
+
     /// Saves and redraws after a change to a group.
     private static func changed(_ group: SidebarGroup) {
-        for controller in TerminalController.all where controller.sidebarGroup === group {
+        for controller in TerminalController.all
+        where controller.sidebarGroup === group || controller.emptySidebarGroups.contains(where: { $0 === group }) {
             controller.invalidateRestorableState()
         }
         setNeedsRefresh()
@@ -256,7 +391,10 @@ enum TabSidebar {
         guard let window = controller.window else { return }
         let all = controllers(in: window)
         let closing = all.filter { $0.sidebarGroup === group }
-        guard !closing.isEmpty else { return }
+        guard !closing.isEmpty else {
+            delete(group, in: window)
+            return
+        }
 
         let closeAll = {
             // The only group is the whole window.
@@ -274,7 +412,9 @@ enum TabSidebar {
 
             let undoManager = closing.first?.undoManager
             undoManager?.beginUndoGrouping()
+            closingGroup = group
             closing.reversed().forEach { $0.closeTabImmediately(registerRedo: false) }
+            closingGroup = nil
             undoManager?.setActionName(String(localized: "Close Group"))
             undoManager?.endUndoGrouping()
         }

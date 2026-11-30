@@ -14,6 +14,11 @@ final class SidebarGroup: Codable {
     /// A collapsed group hides its rows, except the selected tab.
     var isCollapsed: Bool
 
+    /// Where a group without tabs stands among the groups, and what it was called
+    /// when its last tab left. Of no use while it has tabs.
+    var emptyPosition: Int?
+    var emptyName: String?
+
     init(id: UUID = UUID(), name: String? = nil, isCollapsed: Bool = false) {
         self.id = id
         self.name = name
@@ -27,6 +32,8 @@ final class SidebarGroup: Codable {
 
         // State saved by an earlier version has no such key.
         isCollapsed = try container.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+        emptyPosition = try container.decodeIfPresent(Int.self, forKey: .emptyPosition)
+        emptyName = try container.decodeIfPresent(String.self, forKey: .emptyName)
     }
 
     /// Restored groups by id, held weakly.
@@ -72,9 +79,20 @@ enum SidebarLayout {
         return result
     }
 
+    /// Puts the items into `items` at their positions. A position past the end
+    /// means the end.
+    static func inserting<Item>(_ added: [(item: Item, position: Int)], into items: [Item]) -> [Item] {
+        var result = items
+        for entry in added.sorted(by: { $0.position < $1.position }) {
+            result.insert(entry.item, at: min(max(entry.position, 0), result.count))
+        }
+
+        return result
+    }
+
     /// The tab order after `item` is dropped into the group `key`: before `next`,
     /// or at the end of the group when `next` is nil. A group without other tabs
-    /// goes to the end. `keys` are the groups of `items`, in the same order.
+    /// goes before `next`, or to the end. `keys` are the groups of `items`, in the same order.
     static func order<Item: Equatable, Key: Equatable>(
         _ items: [Item],
         keys: [Key],
@@ -85,7 +103,8 @@ enum SidebarLayout {
         guard items.contains(item), next != item else { return items }
 
         let others = zip(items, keys).filter { $0.0 != item }
-        let index = next.flatMap { next in others.firstIndex { $0.0 == next && $0.1 == key } }
+        let isAlone = !others.contains { $0.1 == key }
+        let index = next.flatMap { next in others.firstIndex { $0.0 == next && ($0.1 == key || isAlone) } }
             ?? others.lastIndex { $0.1 == key }.map { $0 + 1 }
             ?? others.count
 

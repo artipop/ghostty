@@ -49,6 +49,8 @@ final class TabSidebarModel: ObservableObject {
         let isCollapsed: Bool
         let tabs: [Tab]
 
+        var canCollapse: Bool { tabs.count > 1 }
+
         var visibleTabs: [Tab] {
             isCollapsed ? tabs.filter(\.isSelected) : tabs
         }
@@ -106,16 +108,17 @@ final class TabSidebarModel: ObservableObject {
         if isVisible != visible { isVisible = visible }
         if width != TabSidebar.width { width = TabSidebar.width }
 
-        // Closing tabs have an empty surface tree.
-        let tabs = TabSidebar.controllers(in: window).filter { !$0.surfaceTree.isEmpty }
-        let groups = SidebarLayout.sections(tabs, by: { $0.sidebarGroup.id }).map { section in
-            let group = section.items[0].sidebarGroup
-            return Group(
-                id: section.key,
+        let groups = TabSidebar.layout(in: window).map { group, tabs in
+            Group(
+                id: group.id,
                 group: group,
-                name: group.name ?? Self.defaultName(of: section.items[0]),
-                isCollapsed: group.isCollapsed,
-                tabs: section.items.map { Tab($0, isSelected: $0 === controller) })
+                name: group.name
+                    ?? tabs.first.map(Self.defaultName(of:))
+                    ?? group.emptyName
+                    ?? String(localized: "Group"),
+                // A group left with one tab shows it, whatever was saved.
+                isCollapsed: group.isCollapsed && tabs.count > 1,
+                tabs: tabs.map { Tab($0, isSelected: $0 === controller) })
         }
 
         if self.groups != groups { self.groups = groups }
@@ -239,6 +242,9 @@ private struct TabSidebarGroupView: View {
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundColor(.secondary)
                     .frame(width: 10)
+                    // Keeps its place, so that group names stay aligned.
+                    .opacity(group.canCollapse ? 1 : 0)
+                    .accessibilityHidden(!group.canCollapse)
 
                 Text(group.name)
                     .font(.system(size: 11, weight: .semibold))
@@ -282,11 +288,13 @@ private struct TabSidebarGroupView: View {
                     TabSidebar.move(controller, to: group.group, before: nil)
                 }))
             .contextMenu {
-                Button(group.isCollapsed ? "Expand Group" : "Collapse Group", action: toggle)
+                if group.canCollapse {
+                    Button(group.isCollapsed ? "Expand Group" : "Collapse Group", action: toggle)
+                }
                 Button("New Tab", action: newTab)
                 Button("Rename Group…", action: rename)
                 Divider()
-                Button("Close Group") {
+                Button(group.tabs.isEmpty ? "Delete Group" : "Close Group") {
                     if let controller = model.controller { TabSidebar.close(group.group, from: controller) }
                 }
             }
@@ -303,6 +311,7 @@ private struct TabSidebarGroupView: View {
     }
 
     private func toggle() {
+        guard group.canCollapse else { return }
         TabSidebar.toggleCollapsed(group.group)
     }
 

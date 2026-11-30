@@ -63,6 +63,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         }
     }
 
+    /// The tab sidebar groups of this window that have no tabs.
+    var emptySidebarGroups: [SidebarGroup] = [] {
+        didSet { invalidateRestorableState() }
+    }
+
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private(set) var derivedConfig: DerivedConfig
 
@@ -454,6 +459,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         let controller = TerminalController.init(ghostty, withBaseConfig: baseConfig)
         controller.isBackgroundOpaque = parentController.isBackgroundOpaque
         controller.sidebarGroup = group ?? parentController.sidebarGroup
+        TabSidebar.willAddTab(to: controller.sidebarGroup, in: parent)
+        controller.emptySidebarGroups = parentController.emptySidebarGroups
         guard let window = controller.window else { return controller }
 
         // If the parent is miniaturized, then macOS exhibits really strange behaviors
@@ -769,6 +776,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
         }
 
+        // Undo and redo repeat what the user has already decided.
+        if undoManager?.isUndoing != true && undoManager?.isRedoing != true {
+            TabSidebar.tabWillLeaveGroup(self)
+        }
         TabSidebar.selectSibling(of: self)
         window.close()
     }

@@ -33,6 +33,8 @@ struct SidebarLayoutTests {
         (item: "a1", key: "a", next: "a1", expected: ["a1", "a2", "b1", "b2", "c1"]),
         // A new group goes to the end.
         (item: "a1", key: "d", next: nil, expected: ["a2", "b1", "b2", "c1", "a1"]),
+        // A group without tabs goes before the given tab.
+        (item: "a1", key: "d", next: "c1", expected: ["a2", "b1", "b2", "a1", "c1"]),
         // A tab of another group cannot split the target group.
         (item: "a1", key: "b", next: "c1", expected: ["a2", "b1", "b2", "a1", "c1"]),
     ] as [(item: String, key: String, next: String?, expected: [String])])
@@ -41,6 +43,14 @@ struct SidebarLayoutTests {
         let keys = items.map { String($0.prefix(1)) }
 
         #expect(SidebarLayout.order(items, keys: keys, moving: item, to: key, before: next) == expected)
+    }
+
+    @Test func emptyGroupsKeepTheirPositions() {
+        let result = SidebarLayout.inserting(
+            [(item: "z", position: 9), (item: "x", position: 0), (item: "y", position: 2)],
+            into: ["a", "b"])
+
+        #expect(result == ["x", "a", "y", "b", "z"])
     }
 
     @Test func collapsedStateIsSavedAndOptional() throws {

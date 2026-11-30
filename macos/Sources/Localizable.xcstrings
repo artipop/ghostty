@@ -111,6 +111,46 @@
         }
       }
     },
+    "Delete" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить"
+          }
+        }
+      }
+    },
+    "Delete Empty Groups?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить пустые группы?"
+          }
+        }
+      }
+    },
+    "Delete Group" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить группу"
+          }
+        }
+      }
+    },
+    "Delete Group?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить группу?"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "ru" : {
@@ -157,6 +197,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Группа"
+          }
+        }
+      }
+    },
+    "Keep" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставить"
           }
         }
       }
@@ -217,6 +267,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Новая вкладка в группе"
+          }
+        }
+      }
+    },
+    "No tabs are left in: %@." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не осталось вкладок: %@."
           }
         }
       }

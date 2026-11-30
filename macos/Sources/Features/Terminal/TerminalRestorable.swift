@@ -80,6 +80,9 @@ final class TerminalRestorableState: TerminalRestorable {
     var sidebarGroup: SidebarGroup? {
         internalState.sidebarGroup
     }
+    var emptySidebarGroups: [SidebarGroup] {
+        internalState.emptySidebarGroups ?? []
+    }
 
     /// Internal State we use to perform unit tests
     ///
@@ -178,6 +181,7 @@ class TerminalWindowRestoration: NSObject, NSWindowRestoration {
         if let group = state.sidebarGroup {
             c.sidebarGroup = SidebarGroup.shared(group)
         }
+        c.emptySidebarGroups = state.emptySidebarGroups.map(SidebarGroup.shared)
 
         // Setup our restored state on the controller
         // Find the focused surface in surfaceTree

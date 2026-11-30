@@ -18,6 +18,7 @@ extension TerminalRestorableState {
 
         // Optional and without a version change: older states simply have none.
         var sidebarGroup: SidebarGroup?
+        var emptySidebarGroups: [SidebarGroup]?
     }
 }
 
@@ -30,6 +31,7 @@ extension TerminalRestorableState.InternalState where ViewType == Ghostty.Surfac
             tabColor: (controller.window as? TerminalWindow)?.tabColor,
             titleOverride: controller.titleOverride,
             sidebarGroup: controller.sidebarGroup,
+            emptySidebarGroups: controller.emptySidebarGroups,
         )
     }
 }
