@@ -41,12 +41,45 @@
         }
       }
     },
+    "All terminal sessions in this window will be terminated." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Все сеансы терминала в этом окне будут завершены."
+          }
+        }
+      }
+    },
+    "At least one other tab still has a running process. If you close the tab the process will be killed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хотя бы на одной из остальных вкладок ещё работает процесс. Если закрыть вкладки, он будет завершён."
+          }
+        }
+      }
+    },
     "At least one tab in this group still has a running process. Closing the group kills it." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Хотя бы на одной вкладке группы ещё работает процесс. Если закрыть группу, он будет завершён."
+          }
+        }
+      }
+    },
+    "At least one tab to the right still has a running process. If you close the tab the process will be killed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хотя бы на одной вкладке справа ещё работает процесс. Если закрыть вкладки, он будет завершён."
           }
         }
       }
@@ -61,12 +94,77 @@
         }
       }
     },
+    "Change Tab Title" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название вкладки"
+          }
+        }
+      }
+    },
     "Close" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Закрыть"
+          }
+        }
+      }
+    },
+    "Close Other Tabs?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть остальные вкладки?"
+          }
+        }
+      }
+    },
+    "Close Tab?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть вкладку?"
+          }
+        }
+      }
+    },
+    "Close Tabs on the Right?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть вкладки справа?"
+          }
+        }
+      }
+    },
+    "Close Terminal?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть терминал?"
+          }
+        }
+      }
+    },
+    "Close Window?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть окно?"
           }
         }
       }
@@ -221,6 +319,16 @@
         }
       }
     },
+    "Leave blank to restore the default." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставьте поле пустым, чтобы вернуть название по умолчанию."
+          }
+        }
+      }
+    },
     "Move to Group" : {
       "localizations" : {
         "ru" : {
@@ -301,6 +409,17 @@
         }
       }
     },
+    "Quit Ghostty?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выйти из Oy?"
+          }
+        }
+      }
+    },
     "Rename Group" : {
       "localizations" : {
         "ru" : {
@@ -337,6 +456,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Перейти к терминалу"
+          }
+        }
+      }
+    },
+    "Terminate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершить"
+          }
+        }
+      }
+    },
+    "The terminal still has a running process. If you close the tab the process will be killed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В терминале ещё работает процесс. Если закрыть вкладку, он будет завершён."
+          }
+        }
+      }
+    },
+    "The terminal still has a running process. If you close the terminal the process will be killed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В терминале ещё работает процесс. Если закрыть терминал, он будет завершён."
+          }
+        }
+      }
+    },
+    "The terminal still has a running process. If you quit, the process will be killed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В терминале ещё работает процесс. При выходе он будет завершён."
           }
         }
       }

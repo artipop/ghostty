@@ -389,10 +389,12 @@ class BaseTerminalController: NSWindowController,
 
         // If we need confirmation by any, show one confirmation for all windows
         // in the tab group.
+        // The callers pass English text. The translation is looked up here,
+        // so that the dialog is in one language.
         let alert = NSAlert()
-        alert.messageText = messageText
-        alert.informativeText = informativeText
-        alert.addButton(withTitle: confirmButtonTitle)
+        alert.messageText = Bundle.main.localizedString(forKey: messageText, value: nil, table: nil)
+        alert.informativeText = Bundle.main.localizedString(forKey: informativeText, value: nil, table: nil)
+        alert.addButton(withTitle: Bundle.main.localizedString(forKey: confirmButtonTitle, value: nil, table: nil))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.alertStyle = .warning
         // Store our alert so we only ever show one.
@@ -428,15 +430,15 @@ class BaseTerminalController: NSWindowController,
         guard let window else { return }
 
         let alert = NSAlert()
-        alert.messageText = "Change Tab Title"
-        alert.informativeText = "Leave blank to restore the default."
+        alert.messageText = String(localized: "Change Tab Title")
+        alert.informativeText = String(localized: "Leave blank to restore the default.")
         alert.alertStyle = .informational
 
         let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
         textField.stringValue = titleOverride ?? window.title
         alert.accessoryView = textField
 
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.addButton(withTitle: String(localized: "Cancel"))
 
         alert.window.initialFirstResponder = textField
