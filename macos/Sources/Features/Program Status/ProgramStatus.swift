@@ -62,10 +62,10 @@ extension Ghostty.ProgramStatus.State {
     var color: Color? {
         switch self {
         case .idle: nil
-        case .working: .yellow
-        case .done: .blue
-        case .blocked: .red
-        case .error: .purple
+        case .working: .blue
+        case .done: .green
+        case .blocked: .orange
+        case .error: .red
         }
     }
 
@@ -73,10 +73,10 @@ extension Ghostty.ProgramStatus.State {
     var titleDot: String? {
         switch self {
         case .idle: nil
-        case .working: "🟡"
-        case .done: "🔵"
-        case .blocked: "🔴"
-        case .error: "🟣"
+        case .working: "🔵"
+        case .done: "🟢"
+        case .blocked: "🟠"
+        case .error: "🔴"
         }
     }
 
